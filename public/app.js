@@ -1,6 +1,6 @@
-import { count, formatLetterNumber, labels, limits, normalize, validateLetter } from './letter.js'
+import { count, formatLetterNumber, labels, limits, normalize, storyPrompt, storyPrompts, validateLetter } from './letter.js'
 import { defaultScene, makeForestBackdrop, makeStage, stars } from './scene.js'
-import { createActivityPoster, createPhoto, sentences } from './photo.js'
+import { createActivityPoster, createPhoto, createStoryPhoto, sentences } from './photo.js'
 import { receiptQr } from './qr.js'
 
 const $ = (selector, root = document) => root.querySelector(selector)
@@ -23,10 +23,10 @@ const icons = {
   download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
 }
 const icon = name => `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${icons[name]}</svg>`
-$('.home .intro').innerHTML = '选一颗星，把祝福写给朋友。对方打开链接，就能亲手点亮那颗星，拍一张专属圣诞拍立得。'
+$('.home .intro').textContent = '先想起一个人，再想起你们之间的一件小事。把它写进一颗星，把链接发给对方，等朋友亲手点亮拆信。'
 $('.home .primary').outerHTML = `<div class="lead-actions">
   <a class="button primary" href="/write">写一封星星来信${icon('next')}</a>
-  <a class="home-guide-link" href="#how-to-play">先看怎么玩${icon('down')}</a>
+  <a class="home-guide-link" href="#how-to-play">看例子和玩法${icon('down')}</a>
 </div>`
 const homeMarkup = panel.innerHTML
 const hero = document.createElement('div')
@@ -41,8 +41,10 @@ const accessKey = /^[A-Za-z0-9_-]{43}$/
 const storageKey = 'starry-christmas.saved.v1'
 const trafficKey = 'starry-christmas.traffic.v1'
 const unavailable = '这封信暂时无法打开'
+const localPreview = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
 const activityInvite = '今年圣诞，把祝福挂在一颗星上。写一封星星来信，等朋友亲手点亮，再留一张专属拍立得。'
 const letterInvite = '我把一封圣诞来信挂在树上了。打开链接，点亮属于你的那颗星。'
+const storyTitleLimit = 24
 const lightTransitions = {
   waiting: { activate: 'lighting' },
   lighting: { complete: 'lit', interrupted: 'retryable', invalid: 'unavailable' },
@@ -96,8 +98,13 @@ function focusHeading(preventScroll = true) {
   heading.focus({ preventScroll })
 }
 
-function heading(title, kicker) {
-  return `<header class="page-heading"><p class="eyebrow"><span aria-hidden="true"></span>${kicker}</p><h1>${title}</h1></header>`
+function heading(title, kicker, intro = '') {
+  return `<header class="page-heading"><p class="eyebrow"><span aria-hidden="true"></span>${kicker}</p><h1>${title}</h1>
+    ${intro ? `<p class="intro">${intro}</p>` : ''}</header>`
+}
+
+function storyWritePath(prompt) {
+  return `/write?prompt=${prompt.id}`
 }
 
 function writeSteps(current) {
@@ -108,20 +115,22 @@ function writeSteps(current) {
 }
 
 function createHomeGuide() {
+  const example = storyPrompts[0]
   const section = document.createElement('section')
   section.className = 'home-guide'
   section.setAttribute('aria-labelledby', 'how-to-play')
   section.innerHTML = `<div class="guide-inner">
     <h2 id="how-to-play" tabindex="-1">星星来信怎么玩</h2>
     <ol class="guide-steps">
-      <li><span class="guide-icon">${icon('star')}</span><h3>选星写信</h3><p>挑一颗喜欢的星，把想说的话写进去。</p></li>
-      <li><span class="guide-icon">${icon('letter')}</span><h3>发给朋友</h3><p>把收信链接发给朋友，等对方亲手点亮那颗星，拆开你的信。</p></li>
-      <li><span class="guide-icon">${icon('camera')}</span><h3>树下留影</h3><p>拆信后转动同一棵树，拍一张带有双方落款的拍立得。</p></li>
+      <li><span class="guide-icon">${icon('star')}</span><h3>选星写信</h3><p>点树上的星或从列表挑一颗。选题有写作示例，也可以自由写。</p></li>
+      <li><span class="guide-icon">${icon('letter')}</span><h3>把信发出去</h3><p>预览后生成收信链接，复制到聊天里发给朋友。把管理链接留给自己。</p></li>
+      <li><span class="guide-icon">${icon('camera')}</span><h3>点亮、留影、回信</h3><p>朋友点亮星星后，可以拍照留念、给你写回信，或从主题拍立得把题目传给下一个人。</p></li>
     </ol>
     <div class="guide-invite">
-      <div><h3>这个圣诞，写给谁？</h3><p>室友、同学，或很久没见的朋友。打开链接就能参与。</p></div>
+      <div><h3>今年，有人记得你</h3><p>${example.question}</p>
+        <blockquote class="guide-example">「${example.example}」</blockquote></div>
       <div class="actions">
-        <a class="button primary" href="/write">去挑一颗星${icon('next')}</a>
+        <a class="button primary" href="${storyWritePath(example)}">用这道题写信${icon('next')}</a>
         <button class="button secondary" id="share-activity" type="button">${icon('share')}分享活动</button>
       </div>
     </div>
@@ -227,9 +236,9 @@ function copyLink(path, title) {
 function showActivityInvite() {
   const url = absolute('/')
   const message = `${activityInvite}\n${url}`
-  const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
   openDialog('分享圣诞邮局', `<p class="invite-message"></p>
-    ${local ? '<p class="hint">当前是本地预览。对外邀约请使用上线后的页面链接。</p>' : ''}
+    <p class="hint">复制邀请发到聊天里，或生成带活动二维码的海报。朋友打开的是写信活动首页。</p>
+    ${localPreview ? '<p class="hint">这是本机预览。要发给朋友，请从对外开放的站点生成邀请或海报。</p>' : ''}
     <div class="actions">
       <button class="button primary" id="copy-invite" type="button">${icon('copy')}复制活动邀请</button>
       <button class="button secondary" id="make-poster" type="button">生成活动海报</button>
@@ -272,7 +281,10 @@ function showActivityInvite() {
 }
 
 function showQr(path) {
-  openDialog('用手机打开收信链接', '<p>用手机相机或微信扫一扫拆信。</p><canvas role="img" aria-label="收信链接二维码"></canvas><p class="error" role="alert"></p><a class="button secondary" target="_blank" rel="noopener noreferrer">打开收信页</a>',
+  openDialog('用手机打开收信链接', `<p>用手机相机或微信扫一扫，打开这封信，再点亮星星拆开。</p>
+    ${localPreview ? '<p class="hint">二维码指向当前电脑的本机地址。手机扫码请使用对外开放的站点。</p>' : ''}
+    <canvas role="img" aria-label="收信链接二维码"></canvas><p class="error" role="alert"></p>
+    <a class="button secondary" target="_blank" rel="noopener noreferrer">在此设备打开收信页</a>`,
     () => {
       const canvas = $('canvas', dialogBody)
       $('a', dialogBody).href = path
@@ -334,8 +346,35 @@ function renderHome(initial) {
   hero.append(panel, visual)
   layout.append(hero, homeGuide)
   if (inGuide) $('#how-to-play').scrollIntoView()
-  stage.show(defaultScene, { auto: true, rotate: true, assemble: true })
-  const pause = $('#pause')
+  bar.innerHTML = `<p class="tree-hint" role="status">拖动树身。点树顶亮灯，点枝上的小星找题。</p>
+    <div class="home-tree-actions" role="group" aria-label="圣诞树互动">
+      <button id="tree-lights" class="quiet" type="button" aria-pressed="false">彩灯</button>
+      <button id="tree-snow" class="quiet" type="button">落一场雪</button>
+      <button id="pause" class="quiet" type="button" aria-pressed="false" hidden>暂停转动</button>
+    </div>`
+  const pause = $('#pause', bar)
+  const lights = $('#tree-lights', bar)
+  const feedback = $('.tree-hint', bar)
+  function toggleLights() {
+    const lit = stage.toggleLights()
+    lights.setAttribute('aria-pressed', String(lit))
+    feedback.textContent = lit ? '彩灯亮起来了。' : '树灯恢复到柔和亮度。'
+  }
+  const explore = new Map([0, 4, 11].map((id, index) => {
+    const prompt = storyPrompts[index]
+    return [id, {
+      label: `看写信题「${prompt.title}」`,
+      open: () => openDialog(prompt.title, `<p>${prompt.question}</p>
+        <blockquote class="quote-preview">「${prompt.example}」</blockquote>
+        <div class="actions"><a class="button primary" href="${storyWritePath(prompt)}">用这道题写信${icon('next')}</a></div>`),
+    }]
+  }))
+  stage.show(defaultScene, { auto: true, rotate: true, assemble: true, explore, light: toggleLights })
+  lights.addEventListener('click', toggleLights)
+  $('#tree-snow', bar).addEventListener('click', () => {
+    stage.snowfall()
+    feedback.textContent = reduced.matches ? '雪花落在树旁。' : '雪花落下来了。'
+  })
   function sync() { pause.hidden = reduced.matches }
   sync()
   reduced.onchange = sync
@@ -438,6 +477,7 @@ function fillLetter(letter, root = panel) {
 }
 
 function renderWrite() {
+  const prompt = storyPrompt(draft.prompt)
   const options = ['树冠', '树腰', '下枝'].map(zone => `<fieldset class="star-row"><legend>${zone}</legend><div class="star-options">
     ${stars.map(({ name }, id) => {
       const [position, label] = name.split(' · ')
@@ -446,7 +486,10 @@ function renderWrite() {
     }).join('')}</div></fieldset>`).join('')
   view('write', `<header class="page-heading">
       ${writeSteps(0)}<h1>挑一颗星</h1>
-      <p class="intro">点树上的星，或从下方选一个星位。</p>
+      <p class="intro">点树上的星，或从列表选一颗。朋友会亲手点亮这颗星来拆信。</p>
+      <p class="hint">${prompt
+        ? `已带入题目「${prompt.title}」。选好星后，可以照这道题写，也可以换题。`
+        : '下一步有「今年，有人记得你」的三道题和写作示例，也可以直接写自己的祝福。'}</p>
     </header>
     <form class="form-card star-picker" id="choose-star" novalidate aria-label="选择星位">
       ${options}
@@ -484,12 +527,21 @@ function renderWrite() {
 }
 
 function renderNote() {
-  view('write-note', `<header class="page-heading">${writeSteps(1)}<h1>把祝福写进信里</h1></header>
+  view('write-note', `<header class="page-heading">${writeSteps(1)}<h1>写下你记得的事</h1>
+      <p class="intro">从一个画面写起。那天在哪里，对方做了什么，你为什么记到现在？</p>
+    </header>
     <form class="letter compose-paper" id="compose" novalidate>
       <p class="star-tag">${icon('star')}<span>${stars[draft.star].name}</span></p>
+      <fieldset class="story-prompts" aria-describedby="story-help">
+        <legend>今年，有人记得你</legend>
+        <p class="story-help" id="story-help">选一道让你想起朋友的题。对方拆信后，可以做一张拍立得，把同一道题传给别人。</p>
+        ${storyPrompts.map(({ id, question }) => `<label><input class="sr-only" type="radio" name="prompt" value="${id}"><span>${question}</span></label>`).join('')}
+        <label><input class="sr-only" type="radio" name="prompt" value="" checked><span>按自己的话写</span></label>
+        <p class="story-example" id="story-example" role="status"></p>
+      </fieldset>
       ${fields()}
       <details class="writing-prompts">
-        <summary>不知道怎么开头？</summary>
+        <summary>想借一句开头？</summary>
         <div class="prompt-options" role="group" aria-label="选一句开头">
           <button type="button">这个冬天，我最想和你说一声谢谢。</button>
           <button type="button">今天有件小事，让我想起了你。</button>
@@ -503,10 +555,21 @@ function renderNote() {
     </form>`)
   const form = $('#compose')
   setupFields(form, draft)
+  form.elements.prompt.value = draft.prompt || ''
   const message = form.elements.message
+  const example = $('#story-example', form)
   const prompts = $('.writing-prompts', form)
-  function updatePrompts() { prompts.hidden = Boolean(message.value.trim()) }
-  updatePrompts()
+  message.setAttribute('aria-describedby', `story-example ${message.getAttribute('aria-describedby')}`)
+  function updatePrompts() { prompts.hidden = Boolean(form.elements.prompt.value || message.value.trim()) }
+  function updateExample() {
+    const selected = storyPrompt(form.elements.prompt.value)
+    example.textContent = selected
+      ? `写法示例「${selected.example}」`
+      : '自由写也可以从一件小事开始。比如「那天我们一起……，我一直记得。」'
+    updatePrompts()
+  }
+  updateExample()
+  $('.story-prompts', form).addEventListener('change', updateExample)
   message.addEventListener('input', updatePrompts)
   for (const choice of prompts.querySelectorAll('button')) {
     choice.addEventListener('click', () => {
@@ -526,20 +589,22 @@ function renderNote() {
     event.preventDefault()
     const result = formValue(form)
     if (!result) return
-    Object.assign(draft, result)
+    Object.assign(draft, result, { prompt: form.elements.prompt.value })
     renderPreview()
   })
 }
 
 function renderPreview() {
-  view('preview', `<header class="page-heading">${writeSteps(2)}<h1>看看朋友会收到什么</h1></header>
+  view('preview', `<header class="page-heading">${writeSteps(2)}<h1>看看朋友会收到什么</h1>
+      <p class="intro">核对称呼、落款和正文。生成链接后，你可以选择怎么发给朋友。</p>
+    </header>
     ${letterMarkup()}
     <div class="action-dock">
       <p class="hint">收到链接的人都可以阅读。信件会保留 90 天，也可以提前撤回。</p>
       <p class="error" id="send-error" role="alert"></p>
       <div class="actions">
         <button class="quiet" id="back" type="button">${icon('back')}返回修改</button>
-        <button class="button primary" id="send" type="button">寄出这封信${icon('next')}</button>
+        <button class="button primary" id="send" type="button">生成收信链接${icon('next')}</button>
       </div>
     </div>`, true)
   fillLetter(draft)
@@ -550,11 +615,11 @@ function renderPreview() {
   const back = $('#back')
   send.addEventListener('click', async () => {
     const current = sequence
-    const input = { ...draft, seed: draftScene.seed, sceneVersion: draftScene.version }
+    const input = { ...draft, prompt: draft.prompt || undefined, seed: draftScene.seed, sceneVersion: draftScene.version }
     const payload = JSON.stringify(input)
     if (attempt?.payload !== payload) attempt = { payload, key: randomHex(24) }
     send.disabled = back.disabled = true
-    send.textContent = '正在寄出…'
+    send.textContent = '正在生成链接…'
     $('#send-error').textContent = ''
     try {
       const result = await api('/api/letters', { method: 'POST', key: attempt.key, input })
@@ -564,7 +629,7 @@ function renderPreview() {
       if (error.code === 'retry_conflict' || error.code === 'unavailable') attempt = null
       $('#send-error').textContent = error.message
       send.disabled = back.disabled = false
-      send.textContent = '重试寄出'
+      send.textContent = '重试生成链接'
     }
   })
 }
@@ -572,14 +637,14 @@ function renderPreview() {
 function renderDelivered(result) {
   view('delivered', `<header class="page-heading outcome">
       <span class="outcome-seal" aria-hidden="true">${icon('check')}</span>
-      <h1>来信已经寄出</h1>
+      <h1>收信链接已生成</h1>
       <p class="letter-number">${formatLetterNumber(result.number)}</p>
       <p class="intro" id="expiry"></p>
     </header>
     <div class="link-grid">
       <section class="box delivery-share">
         <h2>把来信发给朋友</h2>
-        <p class="hint">把邀请发到聊天里，朋友打开链接就能拆信。</p>
+        <p class="hint">复制送信文案，再贴到和朋友的聊天里。也可以只发收信链接，当面时可请对方扫二维码。</p>
         <div class="actions">
           <button id="copy-letter-invite" class="button primary" type="button">${icon('copy')}复制送信文案</button>
           <button id="share" class="button secondary" type="button" hidden>分享来信</button>
@@ -589,24 +654,28 @@ function renderDelivered(result) {
       </section>
       <section class="box">
         <h2>管理链接</h2>
-        <p class="hint">仅供寄信人保管，用来修改、撤回或在其他设备打开这封信。</p>
+        <p class="hint">把管理链接留给自己，换设备时也能凭它修改或撤回这封信。</p>
         <div class="actions">
           <button id="copy-manage" class="button secondary" type="button">${icon('copy')}复制管理链接</button>
           <a id="manage" class="quiet" href="/">管理这封信</a>
         </div>
-        <label class="check"><input id="remember" type="checkbox">在此设备记住</label>
+        <label class="check"><input id="remember" type="checkbox" aria-describedby="remember-hint">在此设备记住</label>
+        <p class="hint" id="remember-hint">勾选后，可以从页顶的「我写过的信」回到这里管理。</p>
       </section>
     </div>
     <p class="notice" id="link-feedback" role="status"></p>`)
   $('#expiry').textContent = `这封信将保留至 ${result.expiresDay}（北京时间）。`
   $('#copy-read').addEventListener('click', () => copyLink(result.readLink, '收信链接'))
   const url = absolute(result.readLink)
-  const invitation = `${letterInvite}\n${url}`
+  const invitationText = draft.prompt
+    ? '有件小事，我一直记得。我把它写进了一颗星里，等你来拆。'
+    : letterInvite
+  const invitation = `${invitationText}\n${url}`
   $('#copy-letter-invite').addEventListener('click', () => copyText(invitation, '送信文案'))
   const share = $('#share')
   share.hidden = typeof navigator.share !== 'function'
   share.addEventListener('click', async () => {
-    try { await navigator.share({ title: '星星来信', text: letterInvite, url }) }
+    try { await navigator.share({ title: '星星来信', text: invitationText, url }) }
     catch (error) {
       if (error.name !== 'AbortError' && share.isConnected) copyText(invitation, '送信文案')
     }
@@ -635,7 +704,7 @@ function renderClosed(letter, access) {
         <path class="envelope-star" d="M140 91c0 7-4 11-11 11 7 0 11 4 11 11 0-7 4-11 11-11-7 0-11-4-11-11Z"/>
       </svg>
       <p class="intro" id="recipient"></p>
-      <p class="hint">拆信后，可以在同一棵树下拍一张圣诞拍立得。</p>
+      <p class="hint">点亮树上闪烁的星，或按下「点亮并拆信」，信笺就会展开。想换到手机上读，可以出示收信二维码。</p>
       <p class="error" id="open-error" role="alert"></p>
       <div class="actions">
         <button id="open-letter" class="button primary" type="button">点亮并拆信${icon('next')}</button>
@@ -684,13 +753,18 @@ function renderClosed(letter, access) {
 }
 
 function renderOpen(letter, animate = false) {
+  const prompt = storyPrompt(letter.prompt)
   view('open', `${heading('来自圣诞树的祝福', '星星来信')}
     ${letterMarkup()}
     <div class="action-dock">
+      <p class="hint">${prompt
+        ? '把这份心意做成可分享的拍立得。朋友扫图上的码，就能用同一道题写给另一个人。'
+        : '转动圣诞树选个角度，就能拍一张带双方落款的留念照。'}</p>
       <div class="actions">
-        <button id="photo" class="button primary" type="button">${icon('camera')}拍张圣诞拍立得</button>
-        <button id="reply" class="quiet" type="button">回寄一封${icon('next')}</button>
+        <button id="photo" class="button primary" type="button">${icon('camera')}${prompt ? '制作分享拍立得' : '拍张圣诞拍立得'}</button>
+        <button id="reply" class="quiet" type="button" aria-describedby="reply-hint">回寄一封${icon('next')}</button>
       </div>
+      <p class="hint" id="reply-hint">回信会带入双方昵称。写完后，把新收信链接发给原寄信人。</p>
     </div>`, true)
   fillLetter(letter)
   $('.letter').classList.toggle('letter-reveal', animate)
@@ -700,82 +774,125 @@ function renderOpen(letter, animate = false) {
   $('#reply').addEventListener('click', () => navigate('/write', { to: letter.from, from: letter.to }))
 }
 
-function renderCamera(letter, previousQuote = '') {
+function renderCamera(letter, { sharing = true, quote = '', title } = {}) {
   const current = sequence
-  view('photo', `${heading('圣诞拍立得', '树下留影')}
-    <div class="form-card">
-      <div class="field"><label for="quote">祝福摘录</label>
+  const prompt = storyPrompt(letter.prompt)
+  const activityUrl = sharing && prompt ? absolute(storyWritePath(prompt)) : null
+  view('photo', `${heading(activityUrl ? '制作分享拍立得' : '圣诞拍立得', '树下留影',
+    '先转动树身取景，再生成照片预览。满意后可以保存。')}
+    <form class="form-card" id="camera" novalidate>
+      ${activityUrl ? `<div class="field">
+        <label for="story-title">分享标题</label>
+        <input id="story-title" type="text" autocomplete="off" required aria-describedby="title-hint photo-error">
+        <p class="hint" id="title-hint">写一句你愿意分享的话，最多 ${storyTitleLimit} 个字。照片只放标题、树景和同题二维码。想把落款印在照片上，可以改拍私人留念。</p>
+      </div>` : `<div class="field"><label for="quote">祝福摘录</label>
         <select id="quote" aria-describedby="quote-hint"><option value="">只保留落款和日期</option></select>
-        <p class="hint" id="quote-hint">选中的祝福会印在相片白边上。</p>
+        <p class="hint" id="quote-hint">照片会印上双方落款和日期。想留下一句来信里的话，可以从这里选。</p>
       </div>
-      <blockquote id="quote-preview" class="quote-preview" hidden></blockquote>
+      <blockquote id="quote-preview" class="quote-preview" hidden></blockquote>`}
       <p class="error" id="photo-error" role="alert"></p>
       <div class="actions">
-        <button id="capture" class="button primary" type="button">${icon('camera')}按下快门</button>
+        <button id="capture" class="button primary" type="submit">${icon('camera')}${activityUrl ? '生成分享拍立得' : '按下快门'}</button>
         <button id="camera-back" class="quiet" type="button">${icon('back')}回到信笺</button>
+        ${prompt ? `<button id="photo-mode" class="quiet" type="button">${activityUrl ? '拍张私人留念' : '制作分享拍立得'}</button>` : ''}
       </div>
-    </div>`, true)
-  bar.innerHTML = `<span>拖动树身调整角度</span><div class="actions" role="group" aria-label="旋转圣诞树">
+    </form>`, true)
+  bar.innerHTML = `<span>拖动树身，或用按钮调整角度</span><div class="actions" role="group" aria-label="旋转圣诞树">
     <button type="button" id="turn-left" class="button secondary">${icon('back')}左转</button>
     <button type="button" id="turn-right" class="button secondary">右转${icon('next')}</button>
   </div>`
   stage.show(letter.scene, { keep: true, rotate: true, glow: letter.scene.version === 2 })
   const select = $('#quote')
-  const lines = sentences(letter.message)
-  for (const [index, line] of lines.entries()) {
-    const chars = [...line]
-    const label = chars.length > 54 ? `${chars.slice(0, 54).join('')}…` : line
-    select.add(new Option(label, String(index)))
+  const titleInput = $('#story-title')
+  const errorBox = $('#photo-error')
+  const lines = select ? sentences(letter.message) : []
+  if (titleInput) {
+    titleInput.value = title ?? prompt.title
+    titleInput.addEventListener('input', () => {
+      titleInput.removeAttribute('aria-invalid')
+      errorBox.textContent = ''
+    })
+  } else {
+    for (const [index, line] of lines.entries()) {
+      const chars = [...line]
+      const label = chars.length > 54 ? `${chars.slice(0, 54).join('')}…` : line
+      select.add(new Option(label, String(index)))
+    }
+    select.value = quote
+    const quotePreview = $('#quote-preview')
+    function updateQuote() {
+      quotePreview.textContent = lines[select.value] || ''
+      quotePreview.hidden = !quotePreview.textContent
+    }
+    select.addEventListener('change', updateQuote)
+    updateQuote()
   }
-  select.value = previousQuote
-  const quotePreview = $('#quote-preview')
-  function updateQuote() {
-    quotePreview.textContent = lines[select.value] || ''
-    quotePreview.hidden = !quotePreview.textContent
+  function photoOptions(sharing) {
+    return { sharing, quote: select?.value ?? quote, title: titleInput?.value ?? title }
   }
-  select.addEventListener('change', updateQuote)
-  updateQuote()
   $('#turn-left').addEventListener('click', () => stage.turn(-Math.PI / 12))
   $('#turn-right').addEventListener('click', () => stage.turn(Math.PI / 12))
   $('#camera-back').addEventListener('click', () => renderOpen(letter))
+  $('#photo-mode')?.addEventListener('click', () => renderCamera(letter, photoOptions(!activityUrl)))
   const capture = $('#capture')
-  capture.addEventListener('click', async () => {
-    capture.disabled = select.disabled = true
+  $('#camera').addEventListener('submit', async event => {
+    event.preventDefault()
+    if (capture.disabled) return
+    const options = photoOptions(Boolean(activityUrl))
+    const title = normalize(options.title, 'title')
+    if (activityUrl && (!title || count(title) > storyTitleLimit)) {
+      errorBox.textContent = title ? `分享标题最多 ${storyTitleLimit} 个字。` : '请给拍立得写一个分享标题。'
+      titleInput.setAttribute('aria-invalid', 'true')
+      titleInput.focus()
+      return
+    }
+    const control = titleInput || select
+    capture.disabled = control.disabled = true
     capture.textContent = '正在显影…'
-    const selected = select.value
-    $('#photo-error').textContent = ''
+    errorBox.textContent = ''
     try {
-      const file = await createPhoto(stage, letter, lines[selected])
-      if (current === sequence && capture.isConnected) photoPreview(file, letter, selected)
+      const file = activityUrl
+        ? await createStoryPhoto(stage, title, activityUrl)
+        : await createPhoto(stage, letter, lines[options.quote])
+      if (current === sequence && capture.isConnected) photoPreview(file, letter, options, activityUrl)
     } catch {
       if (!capture.isConnected) return
-      $('#photo-error').textContent = '照片暂时无法生成，请重试。'
-      capture.disabled = select.disabled = false
+      errorBox.textContent = '照片暂时无法生成，请重试。'
+      capture.disabled = control.disabled = false
       capture.innerHTML = `${icon('camera')}重试拍摄`
     }
   })
 }
 
-function photoPreview(file, letter, selected) {
+function photoPreview(file, letter, options, activityUrl) {
   const number = formatLetterNumber(letter.number)
   view('photo-preview', `${heading('你的圣诞拍立得', '照片预览')}
-    <img class="photo-image" width="1080" height="1350" alt="${number ? `${number} · ` : ''}拍立得照片，含圣诞树、专属星与信件落款">
+    <img class="photo-image" width="1080" height="1350" alt="">
     <div class="action-dock">
       <div class="actions">
         <a id="download" class="button primary" download>${icon('download')}保存照片</a>
         <button id="file-share" class="button secondary" type="button" hidden>分享照片</button>
         <button id="retake" class="quiet" type="button">${icon('back')}重新拍摄</button>
       </div>
-      <p class="hint">如果浏览器没有开始下载，可以长按原图保存。</p>
+      <p class="hint">满意就保存照片。下载没有开始时，可以长按图片保存。</p>
+      ${activityUrl ? `<p class="hint">把照片发给朋友，或单独发同题写信链接。扫码和打开链接都会带入这道题。</p>
+        ${localPreview ? '<p class="hint">当前二维码用于本机预览。发给朋友前，请从对外开放的站点重新生成。</p>' : ''}` : ''}
       <p class="error" id="share-error" role="alert"></p>
-      <button class="quiet photo-invite" id="photo-invite" type="button">${icon('share')}邀请朋友来玩</button>
+      <button class="quiet photo-invite" id="photo-invite" type="button">${activityUrl ? `${icon('copy')}复制同题写信链接` : `${icon('share')}分享活动邀请`}</button>
+      ${activityUrl ? '<p class="notice" id="link-feedback" role="status"></p>' : ''}
     </div>`)
   photoObjectUrl = URL.createObjectURL(file)
-  $('.photo-image').src = photoObjectUrl
+  const preview = $('.photo-image')
+  preview.alt = activityUrl
+    ? `「${normalize(options.title, 'title')}」拍立得，含圣诞树和同题写信二维码`
+    : `${number ? `${number} · ` : ''}拍立得照片，含圣诞树、专属星与信件落款`
+  preview.src = photoObjectUrl
   $('#download').href = photoObjectUrl
   $('#download').download = file.name
-  $('#retake').addEventListener('click', () => renderCamera(letter, selected))
-  $('#photo-invite').addEventListener('click', showActivityInvite)
+  $('#retake').addEventListener('click', () => renderCamera(letter, options))
+  $('#photo-invite').addEventListener('click', activityUrl
+    ? () => copyText(activityUrl, '同题写信链接')
+    : showActivityInvite)
   const share = $('#file-share')
   try { share.hidden = !navigator.canShare?.({ files: [file] }) } catch { return }
   share.addEventListener('click', async () => {
@@ -792,7 +909,8 @@ function renderManage(letter, access) {
   const token = access.token
   let revision = letter.revision
   let needsReload = false
-  view('manage', `${heading('管理这封信', '寄信人')}
+  view('manage', `${heading('管理这封信', '寄信人',
+    '在这里改称呼、落款或正文，保存后朋友可以用原收信链接读到新版。')}
     <div class="manage-grid">
       <section class="manage-edit" aria-label="编辑来信">
         <form class="letter compose-paper" id="edit" novalidate>
@@ -812,18 +930,19 @@ function renderManage(letter, access) {
         <section class="box">
           <h2>信件链接</h2>
           <p class="meta" id="sent-date"></p>
+          <p class="hint">收信链接和二维码发给朋友。管理链接用来编辑或撤回，留给自己。</p>
           <div class="actions">
             <button id="copy-read" class="button secondary" type="button">${icon('copy')}复制收信链接</button>
             <button id="qr" class="button secondary" type="button">收信二维码</button>
             <button id="copy-manage" class="quiet" type="button">复制管理链接</button>
           </div>
-          <label class="check"><input type="checkbox" id="remember">在此设备记住</label>
-          <p class="hint">管理链接的持有者可以修改和撤回。</p>
+          <label class="check"><input type="checkbox" id="remember" aria-describedby="remember-hint">在此设备记住</label>
+          <p class="hint" id="remember-hint">勾选后，下次可从「我写过的信」打开这个管理页。</p>
           <p class="notice" id="link-feedback" role="status"></p>
         </section>
         <details class="disclosure">
           <summary>撤回选项</summary>
-          <p class="hint">撤回后，收信链接会失效。</p>
+          <p class="hint">撤回会使收信链接立即失效。朋友已保存的照片仍在对方设备上。</p>
           <button class="button danger" id="revoke" type="button">撤回来信</button>
         </details>
       </aside>
@@ -910,7 +1029,11 @@ function renderManage(letter, access) {
         saveLocal(stored().filter(entry => entry.id !== access.id))
         if (current === sequence) {
           view('revoked', `${heading('信件已撤回', '寄信人')}
-            <p class="intro">收信链接已失效。</p><a class="button secondary" href="/sent">查看我写过的信</a>`)
+            <p class="intro">收信链接已失效。如果想重新送出祝福，可以写一封新信。</p>
+            <div class="actions">
+              <a class="button primary" href="/write">写一封新信</a>
+              <a class="button secondary" href="/sent">查看我写过的信</a>
+            </div>`)
         }
       } catch (error) {
         if (current !== sequence) return
@@ -925,17 +1048,20 @@ function renderManage(letter, access) {
 
 function renderArchive() {
   const current = sequence
-  view('archive', `${heading('我写过的信', '本机寄件')}
+  view('archive', `${heading('我写过的信', '本机寄件',
+    '点一封信可打开管理页。换设备后，可以用之前保存的管理链接找回。')}
     <section class="box archive-list" aria-labelledby="archive-title">
       <h2 id="archive-title">此设备记住的信</h2>
-      <p class="hint" id="empty" hidden>这里还没有保存的信件。</p>
+      <p class="hint" id="empty" hidden>这台设备还没有记住任何信。寄信或打开管理页时，可以勾选「在此设备记住」。</p>
+      <p class="hint" id="local-only" hidden>移除本机入口只会从这台设备的列表里移走这封信。之后仍可用管理链接打开。</p>
       <ul class="list" aria-label="本机寄信列表"></ul>
     </section>
     <details class="disclosure archive-recover" id="recover-options">
       <summary>用管理链接找回一封信</summary>
       <form id="recover">
         <div class="field"><label for="management-url">管理链接</label>
-          <input id="management-url" autocomplete="off" spellcheck="false" placeholder="粘贴完整链接" required>
+          <input id="management-url" autocomplete="off" spellcheck="false" placeholder="粘贴完整链接" aria-describedby="recover-hint recover-error" required>
+          <p class="hint" id="recover-hint">请粘贴你寄信时保存的完整管理链接。</p>
         </div>
         <p class="error" id="recover-error" role="alert"></p>
         <div class="actions"><button class="button primary" type="submit">打开管理链接${icon('next')}</button></div>
@@ -945,7 +1071,6 @@ function renderArchive() {
   const form = $('#recover')
   const field = $('#management-url', form)
   const error = $('#recover-error', form)
-  field.setAttribute('aria-describedby', 'recover-error')
   field.addEventListener('input', () => {
     field.removeAttribute('aria-invalid')
     error.textContent = ''
@@ -965,6 +1090,7 @@ function renderArchive() {
   })
   const entries = stored()
   $('#empty').hidden = entries.length > 0
+  $('#local-only').hidden = entries.length === 0
   $('#recover-options').open = entries.length === 0
   for (const { id, token } of entries) {
     const item = document.createElement('li')
@@ -977,7 +1103,9 @@ function renderArchive() {
       if (saveLocal(stored().filter(entry => entry.id !== id))) {
         const nextLink = $('a', item.nextElementSibling || item.previousElementSibling || item)
         item.remove()
-        $('#empty').hidden = !!$('.list li')
+        const isEmpty = !$('.list li')
+        $('#empty').hidden = !isEmpty
+        $('#local-only').hidden = isEmpty
         if (nextLink.isConnected) nextLink.focus()
         else {
           $('#recover-options').open = true
@@ -1003,7 +1131,9 @@ function renderUnavailable(message = unavailable, retry = false) {
     <div class="actions"><a class="button secondary" href="/">返回首页</a>
       ${retry ? '<button class="button primary" id="retry" type="button">重新读取</button>' : ''}
     </div>`)
-  $('.intro', panel).textContent = message === unavailable ? '请核对链接，或请寄信人重新分享。' : message
+  $('.intro', panel).textContent = message === unavailable
+    ? '请确认打开的是完整链接。如果信件已经到期或被撤回，可以请寄信人重新写一封。'
+    : message
   $('#retry')?.addEventListener('click', () => openRoute())
 }
 
@@ -1013,7 +1143,8 @@ async function openRoute(reply, initial = false) {
   recordNavigation(path)
   if (path === '/') return renderHome(initial)
   if (path === '/write') {
-    draft = reply || {}
+    const prompt = storyPrompt(new URLSearchParams(location.search).get('prompt'))
+    draft = { ...reply, prompt: prompt?.id }
     attempt = null
     draftScene = { ...defaultScene, seed: crypto.getRandomValues(new Uint32Array(1))[0] }
     return renderWrite()
@@ -1040,7 +1171,7 @@ document.addEventListener('click', event => {
   const link = event.target.closest('a')
   if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
   const url = link.getAttribute('href')
-  if (!['/', '/write', '/sent'].includes(url)) return
+  if (!url || !['/', '/write', '/sent'].includes(url.split('?')[0])) return
   event.preventDefault()
   navigate(url)
 })

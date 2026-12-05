@@ -79,7 +79,7 @@ export async function createActivityPoster(url) {
   return png(canvas)
 }
 
-export async function createPhoto(stage, letter, quote) {
+function polaroidCanvas(stage) {
   const view = document.createElement('canvas')
   view.width = photoFrame.width
   view.height = photoFrame.height
@@ -92,6 +92,12 @@ export async function createPhoto(stage, letter, quote) {
   ctx.fillStyle = '#fffdf7'
   ctx.fillRect(0, 0, canvas.width, canvas.height)
   ctx.drawImage(view, 36, 32)
+  return canvas
+}
+
+export async function createPhoto(stage, letter, quote) {
+  const canvas = polaroidCanvas(stage)
+  const ctx = canvas.getContext('2d')
   ctx.fillStyle = '#294639'
   fitLine(ctx, `致 ${letter.to}`, 56, 1114, 470, 36)
   ctx.textAlign = 'right'
@@ -121,4 +127,31 @@ export async function createPhoto(stage, letter, quote) {
 
   const blob = await png(canvas)
   return new File([blob], '圣诞拍立得.png', { type: 'image/png' })
+}
+
+export async function createStoryPhoto(stage, title, url) {
+  const canvas = polaroidCanvas(stage)
+  const ctx = canvas.getContext('2d')
+  ctx.fillStyle = '#765535'
+  fitLine(ctx, '今年，有人记得你', 60, 1114, 665, 32)
+  ctx.fillStyle = '#253f34'
+  ctx.font = `49px ${font}`
+  let lines = wrap(ctx, title, 665)
+  if (lines.length > 2) {
+    const middle = Math.ceil(lines.length / 2)
+    lines = [lines.slice(0, middle).join(''), lines.slice(middle).join('')]
+  }
+  for (const [index, line] of lines.entries()) {
+    fitLine(ctx, line, 60, 1178 + 58 * index, 665, 49)
+  }
+  ctx.fillStyle = '#615f51'
+  fitLine(ctx, '扫码用同一道题写信', 60, 1310, 665, 29)
+
+  const qr = document.createElement('canvas')
+  receiptQr(qr, url)
+  ctx.imageSmoothingEnabled = false
+  ctx.drawImage(qr, 768, 1070, 260, 260)
+
+  const blob = await png(canvas)
+  return new File([blob], '今年有人记得你.png', { type: 'image/png' })
 }

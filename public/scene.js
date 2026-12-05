@@ -578,6 +578,13 @@ export function makeStage(root) {
   const gpuCanvas = root.querySelector('.scene-gpu')
   const flatCanvas = root.querySelector('.scene-flat')
   const topStar = root.querySelector('.tree-top')
+  const topLight = document.createElement('button')
+  topLight.className = 'tree-light'
+  topLight.type = 'button'
+  topLight.hidden = true
+  topLight.setAttribute('aria-label', '树顶彩灯')
+  topLight.addEventListener('click', () => settings.light?.())
+  topStar.append(topLight)
   const spots = root.querySelector('.scene-spots')
   const frameBounds = document.createElement('div')
   frameBounds.className = 'scene-framing'
@@ -601,6 +608,7 @@ export function makeStage(root) {
   let time = 0
   let assembly = 1
   let dirty = true
+  let snowLayer
 
   function resizeCanvas(canvas, width, height) {
     if (canvas.width !== width) canvas.width = width
@@ -611,7 +619,7 @@ export function makeStage(root) {
     frame = 0
     const width = root.clientWidth
     const height = root.clientHeight
-    if (!width || !height || document.hidden) {
+    if (!width || !height || document.hidden || (settings.assemble && !gpuAttempted)) {
       last = 0
       return
     }
@@ -669,6 +677,7 @@ export function makeStage(root) {
       topStar.style.opacity = renderer && assembly < 1
         ? Math.max(0, (assembly - .72) / .28)
         : ''
+      root.classList.toggle('scene-gathering', assembly < .8)
       for (const spot of spots.children) {
         const pos = project(stars[Number(spot.dataset.star)], view, yaw, zoom)
         spot.style.transform = `translate(${pos.x}px, ${pos.y}px)`
@@ -693,25 +702,36 @@ export function makeStage(root) {
 
   function marks() {
     spots.replaceChildren()
-    const ids = settings.pick ? stars.map((_, i) => i) : config.star === null ? [] : [config.star]
+    const ids = settings.explore?.keys() ??
+      (settings.pick ? stars.map((_, i) => i) : config.star === null ? [] : [config.star])
     for (const id of ids) {
-      const button = settings.pick || settings.open
+      const story = settings.explore?.get(id)
+      const button = story || settings.pick || settings.open
       const spot = document.createElement(button ? 'button' : 'span')
       spot.dataset.star = id
       spot.className = 'scene-spot'
       spot.classList.toggle('selected', id === config.star)
       spot.classList.toggle('invitation', !!settings.open)
+      spot.classList.toggle('story-star', !!story)
       if (button) {
         spot.type = 'button'
-        spot.setAttribute('aria-label', settings.open ? '拆开来信' : stars[id].name)
+        spot.setAttribute('aria-label', story?.label ?? (settings.open ? '拆开来信' : stars[id].name))
         if (settings.pick) spot.setAttribute('aria-pressed', id === config.star)
-        spot.addEventListener('click', () => settings.pick ? settings.pick(id) : settings.open())
+        if (story) spot.setAttribute('aria-haspopup', 'dialog')
+        spot.addEventListener('click', story?.open ?? (() => settings.pick ? settings.pick(id) : settings.open()))
       } else {
         spot.setAttribute('aria-hidden', 'true')
       }
       spot.append(document.createElement('i'))
       spots.append(spot)
     }
+  }
+
+  function clearEffects() {
+    root.classList.remove('bright-lights')
+    topLight.setAttribute('aria-pressed', 'false')
+    snowLayer?.remove()
+    snowLayer = undefined
   }
 
   let gpuAttempted = false
@@ -782,7 +802,11 @@ export function makeStage(root) {
       showcase = nextShowcase
       config = next
       settings = { ...options, visible: true }
+      clearEffects()
+      topLight.hidden = !options.light
+      topStar.setAttribute('aria-hidden', String(!options.light))
       assembly = options.assemble && !motion.matches ? 0 : 1
+      root.classList.toggle('scene-gathering', assembly < .8)
       if (options.assemble) time = 0
       if (!options.keep) {
         yaw = next.star === null || options.pick ? DEFAULT_YAW : Math.atan2(stars[next.star].x, stars[next.star].z) - 0.48
@@ -813,6 +837,33 @@ export function makeStage(root) {
     hide() {
       settings = {}
       transition = null
+      clearEffects()
+    },
+
+    toggleLights() {
+      const lit = root.classList.toggle('bright-lights')
+      topLight.setAttribute('aria-pressed', String(lit))
+      return lit
+    },
+
+    snowfall() {
+      snowLayer?.remove()
+      const layer = document.createElement('div')
+      layer.className = 'scene-snowfall'
+      const random = randomSource(config.seed ^ Math.floor(performance.now()))
+      for (let i = 0; i < 36; i++) {
+        const flake = document.createElement('i')
+        flake.style.left = `${Math.round(random() * 100)}%`
+        flake.style.top = `${Math.round(random() * 95)}%`
+        flake.style.width = `${1.5 + random() * 3}px`
+        layer.append(flake)
+      }
+      layer.addEventListener('animationend', () => {
+        layer.remove()
+        if (snowLayer === layer) snowLayer = undefined
+      }, { once: true })
+      snowLayer = layer
+      frameBounds.append(layer)
     },
 
     pause() {

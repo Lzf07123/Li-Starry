@@ -264,12 +264,6 @@ p { line-height: 1.75 }
   content: "";
   pointer-events: none;
 }
-.scene-cover {
-  position: absolute;
-  inset: 0;
-  background: url("/cover.png") center / cover no-repeat;
-}
-.scene.ready .scene-cover { display: none }
 .scene canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
 .scene-framing { position: absolute; inset: 0; pointer-events: none }
 .scene-gpu { visibility: hidden }
@@ -303,9 +297,54 @@ button.scene-spot { pointer-events: auto }
   height: 1.75rem;
   background: conic-gradient(from -10deg, #fff1c4, #da9f56, #fae0a5, #a86433, #f6cf86, #fff1c4);
 }
+.tree-light {
+  position: absolute;
+  inset: -26px auto auto -26px;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+  pointer-events: auto;
+}
+.tree-light:hover, .tree-light[aria-pressed="true"] { border-color: #ffe0a1b3 }
+.bright-lights :is(.scene-flat, .scene-gpu) { filter: brightness(1.43) saturate(1.16) }
+.home .bright-lights .tree-top { filter: drop-shadow(0 0 14px #ffe0a1) drop-shadow(0 0 30px #ffbd6eba) }
 .scene-spot i { width: .92rem; height: .92rem }
 .scene-spot.distant { color: #a3a38a }
 .scene-spot.selected, .scene-spot:hover, .scene-spot:focus-visible { color: #ffd27b; background: #c28e4026; filter: drop-shadow(0 0 7px #f5bc59b0) }
+.scene-spot.story-star { color: #fff0bf }
+.scene-spot.story-star::before {
+  position: absolute;
+  inset: 8px;
+  border: 1px solid #ffe0a1a6;
+  border-radius: 50%;
+  background: #162b3d80;
+  content: "";
+}
+.scene-spot.story-star i { position: relative; filter: drop-shadow(0 0 5px #ffd38c) }
+.scene-gathering :is(.tree-light, .story-star) { visibility: hidden }
+.scene-snowfall {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: tree-snowfall 2.8s ease-out both;
+}
+.scene-snowfall i {
+  position: absolute;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #f4fbff;
+  box-shadow: 0 0 5px #d6edffad;
+  opacity: .78;
+}
+@keyframes tree-snowfall {
+  0% { opacity: 0; transform: translate(0, -16%) }
+  18% { opacity: .94 }
+  62% { opacity: .69 }
+  100% { opacity: 0; transform: translate(4%, 19%) }
+}
 .scene-spot.selected i, .scene-spot.invitation i { width: 1.6rem; height: 1.6rem }
 .scene-spot.invitation::before {
   position: absolute;
@@ -644,15 +683,10 @@ body:has(.layout.home) :is(.forest-aurora, .forest-grain) { display: block }
 }
 .home .scene.festive-scene { background: transparent }
 .home .scene::after { display: none }
-.home :is(.scene-framing, .scene-cover) {
+.home .scene-framing {
   inset: 4% 0 auto auto;
   width: 68%;
   height: 94%;
-}
-.home .scene-cover {
-  background-size: auto 100%;
-  mask-image: radial-gradient(ellipse 55% 60%, #000 34%, transparent 100%);
-  mix-blend-mode: screen;
 }
 .home .scene:focus-visible {
   outline: 2px solid var(--gold);
@@ -667,16 +701,23 @@ body:has(.layout.home) :is(.forest-aurora, .forest-grain) { display: block }
   position: absolute;
   right: var(--hero-gutter);
   bottom: max(1.2rem, env(safe-area-inset-bottom));
+  flex-direction: column;
+  align-items: flex-end;
+  gap: .35rem;
   padding: 0;
 }
 .home .scene-bar > span { display: none }
+.home-tree-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .35rem }
+.home .scene-bar .tree-hint { color: var(--text); text-shadow: 0 1px 5px #101b2a; text-align: end }
 .home .scene-bar .quiet {
+  min-height: 44px;
   padding-inline: .65rem;
   border: 1px solid #c3b59042;
   border-radius: 7px;
   background: #11233b81;
   text-decoration: none;
 }
+.home .scene-bar #tree-lights[aria-pressed="true"] { color: var(--gold); border-color: var(--gold-edge); background: #2d3d4a }
 
 .home-guide {
   padding: clamp(3rem, 8vw, 7rem) var(--hero-gutter) max(clamp(3rem, 8vw, 6rem), env(safe-area-inset-bottom));
@@ -724,6 +765,14 @@ body:has(.layout.home) :is(.forest-aurora, .forest-grain) { display: block }
   padding-top: clamp(1.5rem, 4vw, 2.6rem);
 }
 .guide-invite h3 { margin: 0 0 .35rem; font-family: var(--serif); font-size: clamp(1.3rem, 3vw, 1.85rem) }
+.guide-invite > div:first-child { flex: 1 1 20rem; min-width: 0 }
+.guide-example {
+  margin: .7rem 0 0;
+  padding-inline-start: .8rem;
+  border-inline-start: 2px solid var(--gold-edge);
+  color: var(--text);
+  line-height: 1.65;
+}
 .guide-invite .actions { margin: 0 }
 .guide-invite .secondary .icon { color: var(--gold) }
 
@@ -742,6 +791,45 @@ body:has(.layout.home) :is(.forest-aurora, .forest-grain) { display: block }
   text-align: left;
 }
 .prompt-options button:hover { border-color: #89662e; background: #fff2da }
+.story-prompts {
+  display: grid;
+  min-width: 0;
+  gap: .35rem;
+  margin: 0 0 1.2rem;
+  padding: 0;
+  border: 0;
+}
+.story-prompts legend { margin-bottom: .35rem; font: 700 clamp(1.22rem, 3vw, 1.55rem)/1.3 var(--serif) }
+.story-help, .story-example { color: var(--paper-ink); font-size: .875rem; line-height: 1.65 }
+.story-help { margin: 0 0 .35rem }
+.story-example {
+  margin: .35rem 0 0;
+  padding: .55rem .75rem;
+  border-inline-start: 2px solid #89662e;
+  background: var(--paper-field);
+}
+.story-prompts label { cursor: pointer; font-weight: 500 }
+.story-prompts span {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  min-height: 44px;
+  padding: .45rem .75rem;
+  border: 1px solid var(--paper-rule);
+  border-radius: 7px;
+  background: var(--paper-field);
+}
+.story-prompts span::before {
+  flex: 0 0 auto;
+  width: 1rem;
+  height: 1rem;
+  border: 1px solid #89662e;
+  border-radius: 50%;
+  content: "";
+}
+.story-prompts input:checked + span { border-color: #89662e; background: #fff2da }
+.story-prompts input:checked + span::before { background: radial-gradient(circle, #715022 43%, transparent 48%) }
+.story-prompts input:focus-visible + span { outline: 2px solid #715022; outline-offset: 2px }
 .delivery-share { background: linear-gradient(140deg, #294659, var(--surface)); border-top-color: var(--gold-edge) }
 .delivery-share > .actions .primary { flex-basis: 100%; width: 100% }
 .envelope-card .hint { margin: .45rem auto 0 }
@@ -757,7 +845,7 @@ body:has(.layout.home) :is(.forest-aurora, .forest-grain) { display: block }
   :is(.home-hero, .layout.home:not(:has(.home-hero))) {
     --home-scene-height: clamp(238px, 44svh, 450px);
     padding-top: calc(var(--home-scene-height) + 22px);
-    padding-bottom: max(4.5rem, calc(env(safe-area-inset-bottom) + 3.2rem));
+    padding-bottom: max(6.4rem, calc(env(safe-area-inset-bottom) + 5.15rem));
     flex-direction: column;
     justify-content: center;
     align-items: center;
@@ -767,10 +855,12 @@ body:has(.layout.home) :is(.forest-aurora, .forest-grain) { display: block }
   .home .eyebrow { margin-bottom: .7rem }
   .home .eyebrow span { width: 18px }
   .home .intro { margin: 0 auto 1.2rem; max-width: 24rem; font-size: .98rem; line-height: 1.7 }
+  .home .scene-bar { left: var(--hero-gutter); align-items: center }
+  .home-tree-actions { justify-content: center }
   .home .lead-actions { justify-content: center; gap: .35rem .75rem }
   .home .lead-actions .primary, .home > .panel > .primary { min-height: 51px }
   .home-count { margin: .95rem auto 0 }
-  .home :is(.scene-framing, .scene-cover) { inset: 38px 0 auto; width: 100%; height: var(--home-scene-height) }
+  .home .scene-framing { inset: 38px 0 auto; width: 100%; height: var(--home-scene-height) }
   body:has(.layout.home) {
     --forest-shade: linear-gradient(180deg, #15233840, transparent 35%, #1225397d 60%, #101e30cf 100%);
     --forest-ground: linear-gradient(180deg, transparent 45%, #1c334a56 72%, #0c172b52);
@@ -803,12 +893,12 @@ body:has(.layout.home) :is(.forest-aurora, .forest-grain) { display: block }
   .home .intro { margin: 0 0 .65rem }
   .home .lead-actions { justify-content: flex-start }
   .home .lead-actions .primary, .home > .panel > .primary { min-height: 46px }
-  .home :is(.scene-framing, .scene-cover) { inset: 0 0 0 auto; width: 62%; height: 100% }
+  .home .scene-framing { inset: 0 0 0 auto; width: 62%; height: 100% }
   .home-count { margin: .75rem 0 0; padding-top: .4rem }
   body:has(.layout.home) {
     --forest-shade: linear-gradient(93deg, #071827bd, #0b1b2c7d 42%, transparent 76%);
   }
-  .home .scene-bar { bottom: max(.4rem, env(safe-area-inset-bottom)) }
+  .home .scene-bar { left: auto; align-items: flex-end; bottom: max(.4rem, env(safe-area-inset-bottom)) }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important }

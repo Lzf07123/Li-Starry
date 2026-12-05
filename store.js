@@ -48,7 +48,8 @@ export function openLetters(databaseFile, keyFile) {
       palette INTEGER NOT NULL,
       read_hash BLOB NOT NULL,
       manage_hash BLOB NOT NULL,
-      read_secret BLOB
+      read_secret BLOB,
+      prompt TEXT
     );
     CREATE INDEX IF NOT EXISTS letters_expiry ON letters(expires);
     CREATE TABLE IF NOT EXISTS letter_numbers (
@@ -119,6 +120,12 @@ export function openLetters(databaseFile, keyFile) {
     }
   }
 
+  transaction(() => {
+    if (!db.prepare('PRAGMA table_info(letters)').all().some(column => column.name === 'prompt')) {
+      db.exec('ALTER TABLE letters ADD COLUMN prompt TEXT')
+    }
+  })
+
   const readRow = db.prepare(`
     SELECT letters.*, letter_numbers.number FROM letters
     JOIN letter_numbers ON letter_numbers.letter_id = letters.id
@@ -129,8 +136,8 @@ export function openLetters(databaseFile, keyFile) {
   const insertLetter = db.prepare(`
     INSERT INTO letters (
       id, recipient, sender, message, created, expires, sent_day, scene_version, seed, star, palette,
-      read_hash, manage_hash, read_secret
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+      read_hash, manage_hash, read_secret, prompt
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
   `)
   const insertRetry = db.prepare('INSERT INTO retries VALUES (?, ?, ?, ?)')
   const assignNumber = db.prepare('INSERT INTO letter_numbers (letter_id) VALUES (?)')
@@ -138,7 +145,7 @@ export function openLetters(databaseFile, keyFile) {
     UPDATE letters SET recipient = ?, sender = ?, message = ?, revision = revision + 1 WHERE id = ?
   `)
   const revoke = db.prepare(`
-    UPDATE letters SET revoked = 1, recipient = '', sender = '', message = '', read_secret = NULL,
+    UPDATE letters SET revoked = 1, recipient = '', sender = '', message = '', read_secret = NULL, prompt = NULL,
       revision = revision + 1 WHERE id = ?
   `)
   const clearRetrySecret = db.prepare('UPDATE retries SET result = NULL WHERE letter_id = ?')
@@ -168,6 +175,7 @@ export function openLetters(databaseFile, keyFile) {
   function summary(row) {
     return {
       to: row.recipient, from: row.sender, message: row.message,
+      ...(row.prompt ? { prompt: row.prompt } : {}),
       number: row.number,
       sentDay: row.sent_day, expiresDay: date.format(row.expires), revision: row.revision,
       scene: { version: row.scene_version, seed: row.seed, star: row.star, palette: row.palette },
@@ -209,7 +217,7 @@ export function openLetters(databaseFile, keyFile) {
         }
         insertLetter.run(id, input.to, input.from, input.message, now, expiry, date.format(now),
           input.sceneVersion ?? 1, input.seed ?? randomBytes(4).readUInt32BE(), input.star,
-          digest(read), digest(manage), seal(read, `read:${id}`))
+          digest(read), digest(manage), seal(read, `read:${id}`), input.prompt ?? null)
         const number = assignNumber.run(id).lastInsertRowid
         insertRetry.run(requestHash, id, now + RETRY_WINDOW, seal({ fingerprint, result }, context))
         return { result: { ...result, number }, created: true }

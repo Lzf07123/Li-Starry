@@ -13,6 +13,16 @@ const integer = new Intl.NumberFormat('zh-CN')
 const decimal = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 })
 const pageNames = { home: '活动首页', write: '写信页', receive: '收信页', archive: '本机寄件', manage: '管理信件' }
 
+$('#analytics-token-hint').textContent = '输入部署时配置的后台口令（至少 16 个字符）。登录后可按周期查看访问数据。'
+dashboard.querySelector('.analytics-toolbar').insertAdjacentHTML('afterend',
+  '<p class="hint" id="analytics-period-hint">选择统计周期后，所有图表会自动更新。点「刷新」重新读取当前周期的数据。</p>')
+period.setAttribute('aria-describedby', 'analytics-period-hint')
+$('#analytics-trend-heading').insertAdjacentHTML('afterend',
+  '<p class="hint">柱形是浏览量，折线是访客数。想看某一天的具体数值，可展开「每日明细」。</p>')
+$('#analytics-pages-heading').insertAdjacentHTML('afterend',
+  '<p class="hint">按各页面的打开次数排序。每次刷新也计作一次浏览。</p>')
+$('.analytics-method').textContent = '每次浏览都计入浏览量。同一浏览器在所选周期内计为一位独立访客。人均浏览按能识别访客的浏览记录计算。'
+
 let token = ''
 let pending
 let currentTraffic
