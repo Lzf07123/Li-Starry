@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>访问统计 · 星星来信</title>
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any">
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/admin.js"></script>
 </head>
@@ -22,8 +24,9 @@
     </header>
     <form class="form-card analytics-login" id="analytics-login">
       <div class="field">
-        <label for="analytics-token">管理员 Token</label>
-        <input id="analytics-token" type="password" autocomplete="current-password" spellcheck="false" required>
+        <label for="analytics-token">后台口令</label>
+        <input id="analytics-token" type="password" autocomplete="current-password" spellcheck="false" aria-describedby="analytics-token-hint" required>
+        <p id="analytics-token-hint" class="hint">至少 16 个字符，支持英文字母、数字、符号和空格。</p>
       </div>
       <div class="actions"><button class="button primary" type="submit">登录后台</button></div>
       <p id="analytics-login-error" class="error" role="alert"></p>

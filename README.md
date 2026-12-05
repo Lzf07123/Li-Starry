@@ -16,7 +16,7 @@ cp -n .env.example .env
 | --- | --- | --- |
 | `LETTER_PORT` | `8080` | 宿主机访问端口，绑定在 `127.0.0.1`。 |
 | `PUBLIC_ORIGIN` | `http://localhost:<LETTER_PORT>` | 浏览器实际访问的站点来源。对外部署时填写 HTTPS 来源，例如 `https://christmas.example.com`，来源只含协议、域名和可选端口。 |
-| `ANALYTICS_ADMIN_TOKEN` | 空 | 统计后台登录 Token，使用 32 字节随机值生成的 43 字符 Base64URL 字符串。留空时后台保持锁定，页面访问统计照常记录。 |
+| `ANALYTICS_ADMIN_TOKEN` | 空 | 统计后台登录口令，至少 16 个字符，支持英文字母、数字、符号和空格。留空时后台保持锁定，页面访问统计照常记录。 |
 
 ### Node.js 进程变量
 
@@ -44,19 +44,13 @@ docker compose up -d
 
 ### 登录访问统计后台
 
-把管理员 Token 填入 `.env` 的 `ANALYTICS_ADMIN_TOKEN`，然后运行 `docker compose up -d --no-deps app`，使容器加载新的配置。现有容器也可用于生成随机 Token。在 macOS 上，从项目目录运行以下命令，生成的新 Token 会进入剪贴板。
-
-```bash
-docker compose exec -T app node -p 'require("node:crypto").randomBytes(32).toString("base64url")' | pbcopy
-```
-
-登录时，将 `.env` 里配置的 Token 粘贴到 `/admin`。在 macOS 上，可以在项目目录运行 `sed -n 's/^ANALYTICS_ADMIN_TOKEN=//p' .env | pbcopy`，把按示例格式填写的 Token 复制到剪贴板。
+把后台口令填入 `.env` 的 `ANALYTICS_ADMIN_TOKEN`。口令含空格、`#` 或 `$` 时，可以用英文单引号包住整个值。运行 `docker compose up -d --no-deps app` 加载配置，再打开 `/admin` 输入相同的口令。原有 Token 可直接使用。
 
 后台支持近 7、30、90 天的浏览量、独立访客、人均浏览、每日趋势和页面排行。数据按北京时间汇总，从统计功能启用后的访问开始记录。独立访客按匿名浏览器标识去重，浏览器无法保存标识时只计浏览量。
 
 ### 数据备份
 
-SQLite 数据库和信件加密密钥位于 `letter-storage` 卷中的 `letters/data` 和 `letters/secrets`。备份、迁移或恢复时成对保留这两个目录，并对 SQLite 使用一致性备份。数据库包含信件、编号和访问统计，本地管理员 Token 单独保存在 `.env` 中。
+SQLite 数据库和信件加密密钥位于 `letter-storage` 卷中的 `letters/data` 和 `letters/secrets`。备份、迁移或恢复时成对保留这两个目录，并对 SQLite 使用一致性备份。数据库包含信件、编号和访问统计，后台口令单独保存在 `.env` 中。
 
 ## 测试
 

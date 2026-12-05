@@ -134,7 +134,12 @@ async function loadTraffic(access) {
 
 login.addEventListener('submit', event => {
   event.preventDefault()
-  loadTraffic(credential.value.trim())
+  const access = credential.value.trim()
+  if (!/^[\x20-\x7e]{16,}$/.test(access)) {
+    loginError.textContent = '请输入至少 16 个字符的口令，使用英文字母、数字、符号或空格。'
+    return
+  }
+  loadTraffic(access)
 })
 period.addEventListener('change', () => loadTraffic(token))
 refresh.addEventListener('click', () => loadTraffic(token))

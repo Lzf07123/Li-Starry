@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto'
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { extname } from 'node:path'
@@ -23,7 +23,9 @@ const trafficIdPattern = /^[a-f0-9]{32}$/
 const trafficPages = new Set(['home', 'write', 'receive', 'archive', 'manage'])
 const loopbackHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/
 const analyticsToken = process.env.ANALYTICS_ADMIN_TOKEN?.trim() || ''
-const analyticsKey = keyPattern.test(analyticsToken) ? Buffer.from(analyticsToken, 'ascii') : null
+const analyticsKey = /^[\x20-\x7e]{16,}$/.test(analyticsToken)
+  ? createHash('sha256').update(analyticsToken).digest()
+  : null
 if (!analyticsKey) console.warn('ANALYTICS_ADMIN_TOKEN 未配置或格式无效，统计后台已锁定')
 const adminPage = await readFile(new URL('admin.html', root))
 const letterPath = /^\/api\/letters\/([A-Za-z0-9_-]{22})(?:\/(manage|light))?$/
@@ -31,11 +33,13 @@ const appPath = /^\/(?:write|sent|[lm](?:\/[^/]+)?)?\/?$/
 const unavailable = '这封信暂时无法打开'
 const visitorCookie = 'star_visitor'
 const visitorLifetime = 90 * 24 * 60 * 60
-const files = new Set(['app.js', 'admin.js', 'letter.js', 'scene.js', 'photo.js', 'qr.js', 'style.css', 'cover.png'])
+const files = new Set(['app.js', 'admin.js', 'letter.js', 'scene.js', 'photo.js', 'qr.js', 'style.css', 'cover.png', 'favicon.svg', 'favicon.ico'])
 const mime = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/vnd.microsoft.icon',
 }
 const rate = new Map()
 
@@ -125,9 +129,9 @@ async function serveApi(request, response, path) {
     if (publicOrigin.protocol !== 'https:' && !loopbackHost.test(request.headers.host || '')) {
       return json(response, 403, { message: '请通过 HTTPS 访问统计后台' })
     }
-    if (!analyticsKey) return json(response, 503, { message: '统计后台尚未配置有效的管理员 Token' })
-    if (!keyPattern.test(supplied || '') || !timingSafeEqual(analyticsKey, Buffer.from(supplied, 'ascii'))) {
-      return json(response, 401, { message: '请输入有效的管理员 Token' })
+    if (!analyticsKey) return json(response, 503, { message: '统计后台尚未配置有效口令' })
+    if (!supplied || !timingSafeEqual(analyticsKey, createHash('sha256').update(supplied).digest())) {
+      return json(response, 401, { message: '后台口令不正确' })
     }
     const query = new URLSearchParams(request.url.split('?')[1])
     const days = Number(query.get('days') ?? 7)
