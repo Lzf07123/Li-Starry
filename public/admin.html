@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>访问统计 · 星星来信</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/admin.js"></script>
+</head>
+<body class="analytics-page">
+  <header class="site-header">
+    <a class="brand" href="/" aria-label="返回星星来信首页">
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1c0 6-5 11-11 11 6 0 11 5 11 11 0-6 5-11 11-11-6 0-11-5-11-11Z" fill="currentColor"/></svg>
+      <span>星星来信</span>
+    </a>
+    <button class="button secondary" type="button" id="analytics-logout" hidden>退出后台</button>
+  </header>
+  <main class="analytics-shell">
+    <header class="page-heading analytics-heading">
+      <h1>访问统计</h1>
+    </header>
+    <form class="form-card analytics-login" id="analytics-login">
+      <div class="field">
+        <label for="analytics-token">管理员 Token</label>
+        <input id="analytics-token" type="password" autocomplete="current-password" spellcheck="false" required>
+      </div>
+      <div class="actions"><button class="button primary" type="submit">登录后台</button></div>
+      <p id="analytics-login-error" class="error" role="alert"></p>
+    </form>
+    <section class="analytics-dashboard" id="analytics-dashboard" aria-label="访问数据" hidden>
+      <div class="analytics-toolbar">
+        <p id="analytics-range"></p>
+        <div class="analytics-filters">
+          <label class="sr-only" for="analytics-days">统计周期</label>
+          <select id="analytics-days">
+            <option value="7">近 7 天</option>
+            <option value="30">近 30 天</option>
+            <option value="90">近 90 天</option>
+          </select>
+          <button class="button secondary" type="button" id="analytics-refresh">刷新</button>
+        </div>
+      </div>
+      <p id="analytics-status" class="sr-only" role="status"></p>
+      <p id="analytics-error" class="error" role="alert"></p>
+      <dl class="analytics-totals">
+        <div class="box"><dt>页面浏览量</dt><dd id="analytics-views"></dd></div>
+        <div class="box"><dt>独立访客</dt><dd id="analytics-visitors"></dd></div>
+        <div class="box"><dt>人均浏览</dt><dd id="analytics-average"></dd></div>
+      </dl>
+      <div class="analytics-grid">
+        <section class="box analytics-panel" aria-labelledby="analytics-trend-heading">
+          <h2 id="analytics-trend-heading">每日访问趋势</h2>
+          <div class="analytics-legend" aria-hidden="true"><span>浏览量</span><span>访客数</span></div>
+          <div id="analytics-chart" class="analytics-chart"></div>
+          <details class="analytics-breakdown">
+            <summary>每日明细</summary>
+            <table>
+              <thead><tr><th scope="col">日期</th><th scope="col">浏览量</th><th scope="col">独立访客</th></tr></thead>
+              <tbody id="analytics-daily"></tbody>
+            </table>
+          </details>
+        </section>
+        <section class="box analytics-panel" aria-labelledby="analytics-pages-heading">
+          <h2 id="analytics-pages-heading">页面访问排行</h2>
+          <ul id="analytics-pages" class="analytics-pages"></ul>
+        </section>
+      </div>
+      <p class="hint analytics-method">同一浏览器在所选周期内计为一位访客。浏览器无法保存匿名标识时，仅计入浏览量。</p>
+    </section>
+  </main>
+</body>
+</html>

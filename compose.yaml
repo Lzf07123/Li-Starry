@@ -1,0 +1,22 @@
+name: starry-christmas
+
+services:
+  app:
+    image: node:24-bookworm
+    user: node
+    working_dir: /app
+    init: true
+    command: ["npm", "start"]
+    environment:
+      LETTER_DB: /home/node/letters/data/letters.sqlite
+      LETTER_KEY_FILE: /home/node/letters/secrets/letter.key
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:${LETTER_PORT:-8080}}
+      ANALYTICS_ADMIN_TOKEN: ${ANALYTICS_ADMIN_TOKEN:-}
+    ports:
+      - "127.0.0.1:${LETTER_PORT:-8080}:8080"
+    volumes:
+      - .:/app
+      - letter-storage:/home/node
+
+volumes:
+  letter-storage:

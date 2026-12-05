@@ -1,0 +1,1050 @@
+import { count, formatLetterNumber, labels, limits, normalize, validateLetter } from './letter.js'
+import { defaultScene, makeForestBackdrop, makeStage, stars } from './scene.js'
+import { createActivityPoster, createPhoto, sentences } from './photo.js'
+import { receiptQr } from './qr.js'
+
+const $ = (selector, root = document) => root.querySelector(selector)
+const panel = $('#panel')
+const layout = $('#main')
+const visual = $('#visual')
+const bar = $('#scene-bar')
+const dialog = $('#overlay')
+const dialogBody = $('#dialog-body')
+const icons = {
+  next: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
+  back: '<path d="M20 12H5m6-6-6 6 6 6"/>',
+  star: '<path d="M12 2c0 6-4 10-10 10 6 0 10 4 10 10 0-6 4-10 10-10-6 0-10-4-10-10Z"/>',
+  down: '<path d="M12 4v15m-6-6 6 6 6-6"/>',
+  check: '<path d="m5 12 4 4 10-10"/>',
+  letter: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 7 6a1.5 1.5 0 0 0 2 0l7-6"/>',
+  share: '<path d="M12 15V3m-4 4 4-4 4 4M6 11H4v9h16v-9h-2"/>',
+  camera: '<path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="3.5"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 4H6a2 2 0 0 0-2 2v10"/>',
+  download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
+}
+const icon = name => `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${icons[name]}</svg>`
+$('.home .intro').innerHTML = '选一颗星，把祝福写给朋友。对方打开链接，就能亲手点亮那颗星，拍一张专属圣诞拍立得。'
+$('.home .primary').outerHTML = `<div class="lead-actions">
+  <a class="button primary" href="/write">写一封星星来信${icon('next')}</a>
+  <a class="home-guide-link" href="#how-to-play">先看怎么玩${icon('down')}</a>
+</div>`
+const homeMarkup = panel.innerHTML
+const hero = document.createElement('div')
+hero.className = 'home-hero'
+const homeGuide = createHomeGuide()
+const originalBar = bar.innerHTML
+document.body.prepend(makeForestBackdrop())
+const stage = makeStage($('#scene'))
+const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+const accessRoute = /^\/(l|m)\/([A-Za-z0-9_-]{22})$/
+const accessKey = /^[A-Za-z0-9_-]{43}$/
+const storageKey = 'starry-christmas.saved.v1'
+const trafficKey = 'starry-christmas.traffic.v1'
+const unavailable = '这封信暂时无法打开'
+const activityInvite = '今年圣诞，把祝福挂在一颗星上。写一封星星来信，等朋友亲手点亮，再留一张专属拍立得。'
+const letterInvite = '我把一封圣诞来信挂在树上了。打开链接，点亮属于你的那颗星。'
+const lightTransitions = {
+  waiting: { activate: 'lighting' },
+  lighting: { complete: 'lit', interrupted: 'retryable', invalid: 'unavailable' },
+  retryable: { activate: 'lighting' },
+}
+let sequence = 0
+let photoObjectUrl
+let posterObjectUrl
+let draft
+let attempt
+let draftScene
+let lastTrafficPath
+
+function randomHex(length) {
+  return Array.from(crypto.getRandomValues(new Uint8Array(length)), n => n.toString(16).padStart(2, '0')).join('')
+}
+
+function recordNavigation(path) {
+  if (path === lastTrafficPath) return
+  lastTrafficPath = path
+  const pages = { '/': 'home', '/write': 'write', '/sent': 'archive' }
+  const page = pages[path] || ({ l: 'receive', m: 'manage' })[path.split('/')[1]]
+  if (!page) return
+  let visitor = null
+  try {
+    visitor = localStorage.getItem(trafficKey)
+    if (!/^[a-f0-9]{32}$/.test(visitor || '')) {
+      visitor = randomHex(16)
+      localStorage.setItem(trafficKey, visitor)
+    }
+  } catch {
+    visitor = null
+  }
+  fetch('/api/traffic', {
+    method: 'POST', keepalive: true,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ page, visitor }),
+  }).catch(() => {
+    // Analytics is independent of the letter flow.
+  })
+}
+
+function speak(message) {
+  $('#announce').replaceChildren(message)
+}
+
+function focusHeading(preventScroll = true) {
+  const heading = $('h1', panel)
+  if (!heading) return
+  heading.tabIndex = -1
+  heading.focus({ preventScroll })
+}
+
+function heading(title, kicker) {
+  return `<header class="page-heading"><p class="eyebrow"><span aria-hidden="true"></span>${kicker}</p><h1>${title}</h1></header>`
+}
+
+function writeSteps(current) {
+  return `<ol class="write-steps" aria-label="寄信进度">${['选星', '写信', '预览寄出'].map((label, index) => {
+    const state = index === current ? ' aria-current="step"' : index < current ? ' class="complete"' : ''
+    return `<li${state}><span class="step-point" aria-hidden="true">${index < current ? icon('check') : index + 1}</span>${label}</li>`
+  }).join('')}</ol>`
+}
+
+function createHomeGuide() {
+  const section = document.createElement('section')
+  section.className = 'home-guide'
+  section.setAttribute('aria-labelledby', 'how-to-play')
+  section.innerHTML = `<div class="guide-inner">
+    <h2 id="how-to-play" tabindex="-1">星星来信怎么玩</h2>
+    <ol class="guide-steps">
+      <li><span class="guide-icon">${icon('star')}</span><h3>选星写信</h3><p>挑一颗喜欢的星，把想说的话写进去。</p></li>
+      <li><span class="guide-icon">${icon('letter')}</span><h3>发给朋友</h3><p>把收信链接发给朋友，等对方亲手点亮那颗星，拆开你的信。</p></li>
+      <li><span class="guide-icon">${icon('camera')}</span><h3>树下留影</h3><p>拆信后转动同一棵树，拍一张带有双方落款的拍立得。</p></li>
+    </ol>
+    <div class="guide-invite">
+      <div><h3>这个圣诞，写给谁？</h3><p>室友、同学，或很久没见的朋友。打开链接就能参与。</p></div>
+      <div class="actions">
+        <a class="button primary" href="/write">去挑一颗星${icon('next')}</a>
+        <button class="button secondary" id="share-activity" type="button">${icon('share')}分享活动</button>
+      </div>
+    </div>
+  </div>`
+  $('#share-activity', section).addEventListener('click', showActivityInvite)
+  return section
+}
+
+function view(name, markup, withScene = false) {
+  if (dialog.open) dialog.close()
+  if (photoObjectUrl) {
+    URL.revokeObjectURL(photoObjectUrl)
+    photoObjectUrl = undefined
+  }
+  if (name !== 'home' && hero.isConnected) {
+    layout.prepend(panel, visual)
+    hero.remove()
+    homeGuide.remove()
+  }
+  layout.className = `layout ${withScene ? name : `single ${name}`}`
+  panel.innerHTML = markup
+  visual.hidden = !withScene
+  if (!withScene) stage.hide()
+  bar.innerHTML = originalBar
+  visual.setAttribute('aria-label', name === 'photo' ? '拍立得取景框' : '粒子圣诞树')
+  const archive = $('.archive-link')
+  if (name === 'archive') archive.setAttribute('aria-current', 'page')
+  else archive.removeAttribute('aria-current')
+  focusHeading()
+  window.scrollTo(0, 0)
+}
+
+function navigate(path, state) {
+  history.pushState(null, '', path)
+  openRoute(state)
+}
+
+async function api(path, { method = 'GET', token, key, input } = {}) {
+  const headers = { Accept: 'application/json' }
+  if (token) headers.Authorization = `Bearer ${token}`
+  if (key) headers['Idempotency-Key'] = key
+  if (input) headers['Content-Type'] = 'application/json'
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 12_000)
+  try {
+    let response
+    let payload
+    try {
+      response = await fetch(path, {
+        method, headers, signal: controller.signal, redirect: 'error', cache: 'no-store',
+        body: input ? JSON.stringify(input) : undefined,
+      })
+      if (response.status === 204) return
+      payload = await response.json()
+    } catch {
+      throw new Error('连接中断或超时，请重试')
+    }
+    if (!response.ok) throw Object.assign(new Error(payload.message), { status: response.status, ...payload })
+    return payload
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function releasePoster() {
+  if (!posterObjectUrl) return
+  URL.revokeObjectURL(posterObjectUrl)
+  posterObjectUrl = undefined
+}
+
+function openDialog(title, content, build) {
+  releasePoster()
+  dialogBody.innerHTML = `<h2 id="dialog-title"></h2>${content}`
+  $('#dialog-title', dialogBody).textContent = title
+  build?.()
+  dialog.showModal()
+}
+
+function absolute(path) {
+  return new URL(path, location.origin).href
+}
+
+async function copyText(value, title, feedback = $('#link-feedback')) {
+  const current = sequence
+  try {
+    await navigator.clipboard.writeText(value)
+    speak(`${title}已复制`)
+    if (feedback?.isConnected) feedback.textContent = `${title}已复制`
+  } catch {
+    if (current !== sequence) return
+    openDialog(title, '<p>选中下方内容后复制。</p><textarea aria-label="复制内容" rows="4" readonly></textarea>')
+    const text = $('textarea', dialogBody)
+    text.value = value
+    text.focus()
+    text.select()
+  }
+}
+
+function copyLink(path, title) {
+  return copyText(absolute(path), title)
+}
+
+function showActivityInvite() {
+  const url = absolute('/')
+  const message = `${activityInvite}\n${url}`
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+  openDialog('分享圣诞邮局', `<p class="invite-message"></p>
+    ${local ? '<p class="hint">当前是本地预览。对外邀约请使用上线后的页面链接。</p>' : ''}
+    <div class="actions">
+      <button class="button primary" id="copy-invite" type="button">${icon('copy')}复制活动邀请</button>
+      <button class="button secondary" id="make-poster" type="button">生成活动海报</button>
+    </div>
+    <p class="notice" id="invite-feedback" role="status"></p>
+    <p class="error" id="poster-error" role="alert"></p>
+    <figure class="invite-poster" hidden>
+      <img width="1080" height="1440" alt="圣诞邮局活动海报，右下方附首页二维码">
+      <figcaption><a class="button secondary" download="星星来信活动海报.png">${icon('download')}保存海报</a><span>也可以长按图片保存</span></figcaption>
+    </figure>`)
+  $('.invite-message', dialogBody).textContent = activityInvite
+  const feedback = $('#invite-feedback', dialogBody)
+  const generate = $('#make-poster', dialogBody)
+  const poster = $('.invite-poster', dialogBody)
+  const error = $('#poster-error', dialogBody)
+  $('#copy-invite', dialogBody).addEventListener('click', () => copyText(message, '活动邀请', feedback))
+  generate.addEventListener('click', async () => {
+    generate.disabled = true
+    generate.textContent = '正在生成…'
+    error.textContent = ''
+    try {
+      const image = await createActivityPoster(url)
+      if (!dialog.open || !generate.isConnected) return
+      posterObjectUrl = URL.createObjectURL(image)
+      $('img', poster).src = posterObjectUrl
+      const save = $('a', poster)
+      save.href = posterObjectUrl
+      poster.hidden = false
+      generate.hidden = true
+      feedback.textContent = '海报已生成'
+      save.focus({ preventScroll: true })
+      poster.scrollIntoView({ block: 'nearest' })
+    } catch {
+      if (!generate.isConnected) return
+      generate.disabled = false
+      generate.textContent = '重试生成海报'
+      error.textContent = '海报暂时无法生成，你仍然可以复制活动邀请。'
+    }
+  })
+}
+
+function showQr(path) {
+  openDialog('用手机打开收信链接', '<p>用手机相机或微信扫一扫拆信。</p><canvas role="img" aria-label="收信链接二维码"></canvas><p class="error" role="alert"></p><a class="button secondary" target="_blank" rel="noopener noreferrer">打开收信页</a>',
+    () => {
+      const canvas = $('canvas', dialogBody)
+      $('a', dialogBody).href = path
+      try { receiptQr(canvas, absolute(path)) }
+      catch {
+        canvas.hidden = true
+        $('.error', dialogBody).textContent = '链接太长，无法生成二维码。请复制收信链接。'
+      }
+    })
+}
+
+function stored() {
+  try {
+    const records = JSON.parse(localStorage.getItem(storageKey) || '[]')
+    return records.filter(entry => /^[A-Za-z0-9_-]{22}$/.test(entry.id) && accessKey.test(entry.token))
+  } catch {
+    return []
+  }
+}
+
+function saveLocal(records) {
+  try {
+    if (records.length) localStorage.setItem(storageKey, JSON.stringify(records))
+    else localStorage.removeItem(storageKey)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function identify(path, hash = location.hash) {
+  const match = accessRoute.exec(path)
+  const token = new URLSearchParams(hash.slice(1)).get('k')
+  return match && token && accessKey.test(token) ? { kind: match[1], id: match[2], token } : null
+}
+
+function remember(input, path) {
+  const url = new URL(path, location.origin)
+  const { id, token } = identify(url.pathname, url.hash)
+  input.checked = stored().some(entry => entry.id === id && entry.token === token)
+  input.addEventListener('change', () => {
+    const records = stored().filter(entry => entry.id !== id)
+    if (input.checked) records.unshift({ id, token })
+    if (!saveLocal(records)) {
+      input.checked = !input.checked
+      $('#link-feedback').textContent = '浏览器无法保存本机记录，请保留管理链接。'
+    } else $('#link-feedback').textContent = input.checked ? '已在此设备记住' : '已移除本机入口'
+  })
+}
+
+function renderHome(initial) {
+  const inGuide = location.hash === '#how-to-play'
+  if (hero.isConnected) {
+    if (inGuide) $('#how-to-play').scrollIntoView()
+    else window.scrollTo(0, 0)
+    return
+  }
+  if (!initial) view('home', homeMarkup, true)
+  hero.append(panel, visual)
+  layout.append(hero, homeGuide)
+  if (inGuide) $('#how-to-play').scrollIntoView()
+  stage.show(defaultScene, { auto: true, rotate: true, assemble: true })
+  const pause = $('#pause')
+  function sync() { pause.hidden = reduced.matches }
+  sync()
+  reduced.onchange = sync
+  pause.addEventListener('click', () => {
+    const paused = stage.pause()
+    pause.textContent = paused ? '继续转动' : '暂停转动'
+    pause.setAttribute('aria-pressed', paused)
+  })
+  const count = $('#light-count')
+  api('/api/stars/stats').then(({ visitors }) => {
+    if (!count?.isConnected || !Number.isSafeInteger(visitors) || visitors < 0) return
+    const number = document.createElement('strong')
+    number.textContent = visitors.toLocaleString('zh-CN')
+    count.insertAdjacentHTML('afterbegin', icon('star'))
+    count.append('已有 ', number, ' 位访客点亮星星')
+  }).catch(() => {
+    // The optional count can be unavailable while writing and reading still work.
+  })
+}
+
+function fields() {
+  const field = (name, type) => {
+    const control = type === 'textarea'
+      ? `<textarea name="${name}" id="${name}" rows="5" required></textarea>`
+      : `<input name="${name}" id="${name}" type="text" autocomplete="off" required>`
+    return `<div class="field">
+      <div class="field-top"><label for="${name}">${labels[name]}</label><span class="meta" id="${name}-count"></span></div>
+      ${control}
+      <p class="error" id="${name}-error"></p>
+    </div>`
+  }
+  return `<div class="fields">
+    <div class="name-fields">${field('to', 'text')}${field('from', 'text')}</div>
+    ${field('message', 'textarea')}
+  </div>`
+}
+
+function setupFields(form, value) {
+  for (const name of Object.keys(labels)) {
+    const input = form.elements[name]
+    const counter = $(`#${name}-count`, form)
+    input.value = value?.[name] || ''
+    input.setAttribute('aria-describedby', `${name}-count ${name}-error`)
+    const showCount = () => {
+      const n = count(normalize(input.value, name))
+      counter.textContent = `${n} / ${limits[name]}`
+      counter.classList.toggle('accent', n > limits[name])
+    }
+    input.addEventListener('input', () => {
+      showCount()
+      if (!input.hasAttribute('aria-invalid')) return
+      const { errors } = validateLetter({ [name]: input.value }, false)
+      $(`#${name}-error`, form).textContent = errors[name] || ''
+      if (!errors[name]) input.removeAttribute('aria-invalid')
+    })
+    showCount()
+  }
+}
+
+function showErrors(form, errors = {}) {
+  let first
+  for (const name of Object.keys(labels)) {
+    const input = form.elements[name]
+    if (!input) continue
+    const error = errors[name]
+    $(`#${name}-error`, form).textContent = error || ''
+    if (error) {
+      input.setAttribute('aria-invalid', 'true')
+      first ||= input
+    } else input.removeAttribute('aria-invalid')
+  }
+  first?.focus()
+}
+
+function formValue(form) {
+  const { value, errors } = validateLetter(Object.fromEntries(new FormData(form)), false)
+  showErrors(form, errors)
+  return Object.keys(errors).length ? null : value
+}
+
+function letterMarkup() {
+  return `<article class="letter" aria-label="信笺">
+    <div class="postmark" aria-hidden="true">${icon('star')}</div>
+    <h2 class="letter-to"></h2>
+    <p class="letter-body"></p>
+    <p class="letter-sign"></p>
+    <footer class="letter-footer">
+      <span class="letter-number"></span>
+      <p class="letter-date"></p>
+    </footer>
+  </article>`
+}
+
+function fillLetter(letter, root = panel) {
+  $('.letter-to', root).textContent = `给 ${letter.to}`
+  $('.letter-body', root).textContent = letter.message
+  $('.letter-sign', root).textContent = letter.from
+  $('.letter-number', root).textContent = formatLetterNumber(letter.number)
+  $('.letter-date', root).textContent = letter.sentDay || ''
+}
+
+function renderWrite() {
+  const options = ['树冠', '树腰', '下枝'].map(zone => `<fieldset class="star-row"><legend>${zone}</legend><div class="star-options">
+    ${stars.map(({ name }, id) => {
+      const [position, label] = name.split(' · ')
+      if (position !== zone) return ''
+      return `<label class="star-option"><input class="sr-only" type="radio" name="star" value="${id}" aria-label="${zone} · ${label}" aria-describedby="star-error"><span>${icon('star')}${label}</span></label>`
+    }).join('')}</div></fieldset>`).join('')
+  view('write', `<header class="page-heading">
+      ${writeSteps(0)}<h1>挑一颗星</h1>
+      <p class="intro">点树上的星，或从下方选一个星位。</p>
+    </header>
+    <form class="form-card star-picker" id="choose-star" novalidate aria-label="选择星位">
+      ${options}
+      <p class="error" id="star-error" role="alert"></p>
+      <div class="actions"><button class="button primary" type="submit">开始写信${icon('next')}</button></div>
+    </form>`, true)
+  const form = $('#choose-star')
+  const radios = Array.from(form.elements.star)
+  const error = $('#star-error')
+  if (draft.star != null) radios[draft.star].checked = true
+  stage.show({ ...draftScene, star: draft.star ?? null }, { pick(id) {
+    radios[id].checked = true
+    selectStar(id)
+    speak(`已选择${stars[id].name}`)
+  } })
+  function selectStar(id) {
+    draft.star = id
+    error.textContent = ''
+    radios.forEach(input => input.removeAttribute('aria-invalid'))
+    stage.choose(id)
+    bar.firstElementChild.textContent = `已选 ${stars[id].name}`
+  }
+  bar.firstElementChild.textContent = draft.star == null ? '树上有 12 个星位' : `已选 ${stars[draft.star].name}`
+  form.addEventListener('change', event => selectStar(Number(event.target.value)))
+  form.addEventListener('submit', event => {
+    event.preventDefault()
+    if (draft.star == null) {
+      error.textContent = '先选一颗星，再开始写信。'
+      radios.forEach(input => input.setAttribute('aria-invalid', 'true'))
+      radios[0].focus()
+      return
+    }
+    renderNote()
+  })
+}
+
+function renderNote() {
+  view('write-note', `<header class="page-heading">${writeSteps(1)}<h1>把祝福写进信里</h1></header>
+    <form class="letter compose-paper" id="compose" novalidate>
+      <p class="star-tag">${icon('star')}<span>${stars[draft.star].name}</span></p>
+      ${fields()}
+      <details class="writing-prompts">
+        <summary>不知道怎么开头？</summary>
+        <div class="prompt-options" role="group" aria-label="选一句开头">
+          <button type="button">这个冬天，我最想和你说一声谢谢。</button>
+          <button type="button">今天有件小事，让我想起了你。</button>
+          <button type="button">今年圣诞，要把一份祝福送给你。</button>
+        </div>
+      </details>
+      <div class="actions">
+        <button class="paper-link" id="back-to-star" type="button">${icon('back')}返回选星</button>
+        <button class="button primary" type="submit">预览来信${icon('next')}</button>
+      </div>
+    </form>`)
+  const form = $('#compose')
+  setupFields(form, draft)
+  const message = form.elements.message
+  const prompts = $('.writing-prompts', form)
+  function updatePrompts() { prompts.hidden = Boolean(message.value.trim()) }
+  updatePrompts()
+  message.addEventListener('input', updatePrompts)
+  for (const choice of prompts.querySelectorAll('button')) {
+    choice.addEventListener('click', () => {
+      if (message.value.trim()) return
+      message.value = `${choice.textContent}\n`
+      prompts.open = false
+      message.dispatchEvent(new Event('input'))
+      message.focus()
+      message.setSelectionRange(message.value.length, message.value.length)
+    })
+  }
+  $('#back-to-star').addEventListener('click', () => {
+    Object.assign(draft, Object.fromEntries(new FormData(form)))
+    renderWrite()
+  })
+  form.addEventListener('submit', event => {
+    event.preventDefault()
+    const result = formValue(form)
+    if (!result) return
+    Object.assign(draft, result)
+    renderPreview()
+  })
+}
+
+function renderPreview() {
+  view('preview', `<header class="page-heading">${writeSteps(2)}<h1>看看朋友会收到什么</h1></header>
+    ${letterMarkup()}
+    <div class="action-dock">
+      <p class="hint">收到链接的人都可以阅读。信件会保留 90 天，也可以提前撤回。</p>
+      <p class="error" id="send-error" role="alert"></p>
+      <div class="actions">
+        <button class="quiet" id="back" type="button">${icon('back')}返回修改</button>
+        <button class="button primary" id="send" type="button">寄出这封信${icon('next')}</button>
+      </div>
+    </div>`, true)
+  fillLetter(draft)
+  bar.firstElementChild.textContent = `信件挂在 ${stars[draft.star].name}`
+  stage.show({ ...draftScene, star: draft.star })
+  $('#back').addEventListener('click', renderNote)
+  const send = $('#send')
+  const back = $('#back')
+  send.addEventListener('click', async () => {
+    const current = sequence
+    const input = { ...draft, seed: draftScene.seed, sceneVersion: draftScene.version }
+    const payload = JSON.stringify(input)
+    if (attempt?.payload !== payload) attempt = { payload, key: randomHex(24) }
+    send.disabled = back.disabled = true
+    send.textContent = '正在寄出…'
+    $('#send-error').textContent = ''
+    try {
+      const result = await api('/api/letters', { method: 'POST', key: attempt.key, input })
+      if (current === sequence) renderDelivered(result)
+    } catch (error) {
+      if (current !== sequence) return
+      if (error.code === 'retry_conflict' || error.code === 'unavailable') attempt = null
+      $('#send-error').textContent = error.message
+      send.disabled = back.disabled = false
+      send.textContent = '重试寄出'
+    }
+  })
+}
+
+function renderDelivered(result) {
+  view('delivered', `<header class="page-heading outcome">
+      <span class="outcome-seal" aria-hidden="true">${icon('check')}</span>
+      <h1>来信已经寄出</h1>
+      <p class="letter-number">${formatLetterNumber(result.number)}</p>
+      <p class="intro" id="expiry"></p>
+    </header>
+    <div class="link-grid">
+      <section class="box delivery-share">
+        <h2>把来信发给朋友</h2>
+        <p class="hint">把邀请发到聊天里，朋友打开链接就能拆信。</p>
+        <div class="actions">
+          <button id="copy-letter-invite" class="button primary" type="button">${icon('copy')}复制送信文案</button>
+          <button id="share" class="button secondary" type="button" hidden>分享来信</button>
+          <button id="copy-read" class="button secondary" type="button">复制收信链接</button>
+          <button id="qr" class="button secondary" type="button">收信二维码</button>
+        </div>
+      </section>
+      <section class="box">
+        <h2>管理链接</h2>
+        <p class="hint">仅供寄信人保管，用来修改、撤回或在其他设备打开这封信。</p>
+        <div class="actions">
+          <button id="copy-manage" class="button secondary" type="button">${icon('copy')}复制管理链接</button>
+          <a id="manage" class="quiet" href="/">管理这封信</a>
+        </div>
+        <label class="check"><input id="remember" type="checkbox">在此设备记住</label>
+      </section>
+    </div>
+    <p class="notice" id="link-feedback" role="status"></p>`)
+  $('#expiry').textContent = `这封信将保留至 ${result.expiresDay}（北京时间）。`
+  $('#copy-read').addEventListener('click', () => copyLink(result.readLink, '收信链接'))
+  const url = absolute(result.readLink)
+  const invitation = `${letterInvite}\n${url}`
+  $('#copy-letter-invite').addEventListener('click', () => copyText(invitation, '送信文案'))
+  const share = $('#share')
+  share.hidden = typeof navigator.share !== 'function'
+  share.addEventListener('click', async () => {
+    try { await navigator.share({ title: '星星来信', text: letterInvite, url }) }
+    catch (error) {
+      if (error.name !== 'AbortError' && share.isConnected) copyText(invitation, '送信文案')
+    }
+  })
+  $('#qr').addEventListener('click', () => showQr(result.readLink))
+  $('#copy-manage').addEventListener('click', () => copyLink(result.manageLink, '管理链接'))
+  $('#manage').href = result.manageLink
+  remember($('#remember'), result.manageLink)
+}
+
+function renderClosed(letter, access) {
+  let state = 'waiting'
+  const current = sequence
+  view('receive', `${heading('有一封星星来信', '收信')}
+    <div class="envelope-card" data-lighting="waiting">
+      <svg class="envelope-art" viewBox="0 0 280 170" aria-hidden="true">
+        <defs>
+          <linearGradient id="envelope-paper" x2=".62" y2="1"><stop stop-color="#fff2d8"/><stop offset="1" stop-color="#c7ae83"/></linearGradient>
+          <linearGradient id="envelope-wax" x2=".55" y2="1"><stop stop-color="#936752"/><stop offset="1" stop-color="#553b36"/></linearGradient>
+        </defs>
+        <rect x="3" y="3" width="274" height="164" rx="10" class="envelope-fill"/>
+        <path d="m4 157 92-73m180 73-92-73" class="envelope-fold"/>
+        <path d="m8 8 116 94c10 8 22 8 32 0L272 8" class="envelope-flap"/>
+        <circle cx="140" cy="102" r="20" class="envelope-seal"/>
+        <circle cx="140" cy="102" r="15" class="envelope-ring"/>
+        <path class="envelope-star" d="M140 91c0 7-4 11-11 11 7 0 11 4 11 11 0-7 4-11 11-11-7 0-11-4-11-11Z"/>
+      </svg>
+      <p class="intro" id="recipient"></p>
+      <p class="hint">拆信后，可以在同一棵树下拍一张圣诞拍立得。</p>
+      <p class="error" id="open-error" role="alert"></p>
+      <div class="actions">
+        <button id="open-letter" class="button primary" type="button">点亮并拆信${icon('next')}</button>
+        <button id="read-qr" class="quiet" type="button">用手机拆信</button>
+      </div>
+    </div>`, true)
+  $('#recipient').textContent = `致 ${letter.to}`
+  const invitation = $('.envelope-card', panel)
+  const button = $('#open-letter')
+  const errorBox = $('#open-error')
+  function advance(event) {
+    const next = lightTransitions[state]?.[event]
+    if (!next) return false
+    state = next
+    invitation.dataset.lighting = state
+    button.disabled = state === 'lighting'
+    return true
+  }
+  async function open() {
+    if (!advance('activate')) return
+    button.textContent = '正在点亮…'
+    errorBox.textContent = ''
+    speak('正在点亮星星')
+    try {
+      const latest = await api(`/api/letters/${access.id}/light`, { method: 'POST', token: access.token })
+      if (current !== sequence) return
+      advance('complete')
+      speak('星星已点亮')
+      renderOpen(latest, true)
+    } catch (error) {
+      if (current !== sequence) return
+      if (error.status === 404) {
+        advance('invalid')
+        renderUnavailable()
+        return
+      }
+      advance('interrupted')
+      button.innerHTML = `重试点亮${icon('next')}`
+      errorBox.textContent = error.message
+    }
+  }
+  stage.show(letter.scene, { open, glow: true })
+  bar.firstElementChild.textContent = '点亮树上的星，也能拆开来信'
+  button.addEventListener('click', open)
+  $('#read-qr').addEventListener('click', () => showQr(location.pathname + location.hash))
+}
+
+function renderOpen(letter, animate = false) {
+  view('open', `${heading('来自圣诞树的祝福', '星星来信')}
+    ${letterMarkup()}
+    <div class="action-dock">
+      <div class="actions">
+        <button id="photo" class="button primary" type="button">${icon('camera')}拍张圣诞拍立得</button>
+        <button id="reply" class="quiet" type="button">回寄一封${icon('next')}</button>
+      </div>
+    </div>`, true)
+  fillLetter(letter)
+  $('.letter').classList.toggle('letter-reveal', animate)
+  stage.show(letter.scene, { keep: animate })
+  if (animate) stage.focus(letter.scene.star)
+  $('#photo').addEventListener('click', () => renderCamera(letter))
+  $('#reply').addEventListener('click', () => navigate('/write', { to: letter.from, from: letter.to }))
+}
+
+function renderCamera(letter, previousQuote = '') {
+  const current = sequence
+  view('photo', `${heading('圣诞拍立得', '树下留影')}
+    <div class="form-card">
+      <div class="field"><label for="quote">祝福摘录</label>
+        <select id="quote" aria-describedby="quote-hint"><option value="">只保留落款和日期</option></select>
+        <p class="hint" id="quote-hint">选中的祝福会印在相片白边上。</p>
+      </div>
+      <blockquote id="quote-preview" class="quote-preview" hidden></blockquote>
+      <p class="error" id="photo-error" role="alert"></p>
+      <div class="actions">
+        <button id="capture" class="button primary" type="button">${icon('camera')}按下快门</button>
+        <button id="camera-back" class="quiet" type="button">${icon('back')}回到信笺</button>
+      </div>
+    </div>`, true)
+  bar.innerHTML = `<span>拖动树身调整角度</span><div class="actions" role="group" aria-label="旋转圣诞树">
+    <button type="button" id="turn-left" class="button secondary">${icon('back')}左转</button>
+    <button type="button" id="turn-right" class="button secondary">右转${icon('next')}</button>
+  </div>`
+  stage.show(letter.scene, { keep: true, rotate: true, glow: letter.scene.version === 2 })
+  const select = $('#quote')
+  const lines = sentences(letter.message)
+  for (const [index, line] of lines.entries()) {
+    const chars = [...line]
+    const label = chars.length > 54 ? `${chars.slice(0, 54).join('')}…` : line
+    select.add(new Option(label, String(index)))
+  }
+  select.value = previousQuote
+  const quotePreview = $('#quote-preview')
+  function updateQuote() {
+    quotePreview.textContent = lines[select.value] || ''
+    quotePreview.hidden = !quotePreview.textContent
+  }
+  select.addEventListener('change', updateQuote)
+  updateQuote()
+  $('#turn-left').addEventListener('click', () => stage.turn(-Math.PI / 12))
+  $('#turn-right').addEventListener('click', () => stage.turn(Math.PI / 12))
+  $('#camera-back').addEventListener('click', () => renderOpen(letter))
+  const capture = $('#capture')
+  capture.addEventListener('click', async () => {
+    capture.disabled = select.disabled = true
+    capture.textContent = '正在显影…'
+    const selected = select.value
+    $('#photo-error').textContent = ''
+    try {
+      const file = await createPhoto(stage, letter, lines[selected])
+      if (current === sequence && capture.isConnected) photoPreview(file, letter, selected)
+    } catch {
+      if (!capture.isConnected) return
+      $('#photo-error').textContent = '照片暂时无法生成，请重试。'
+      capture.disabled = select.disabled = false
+      capture.innerHTML = `${icon('camera')}重试拍摄`
+    }
+  })
+}
+
+function photoPreview(file, letter, selected) {
+  const number = formatLetterNumber(letter.number)
+  view('photo-preview', `${heading('你的圣诞拍立得', '照片预览')}
+    <img class="photo-image" width="1080" height="1350" alt="${number ? `${number} · ` : ''}拍立得照片，含圣诞树、专属星与信件落款">
+    <div class="action-dock">
+      <div class="actions">
+        <a id="download" class="button primary" download>${icon('download')}保存照片</a>
+        <button id="file-share" class="button secondary" type="button" hidden>分享照片</button>
+        <button id="retake" class="quiet" type="button">${icon('back')}重新拍摄</button>
+      </div>
+      <p class="hint">如果浏览器没有开始下载，可以长按原图保存。</p>
+      <p class="error" id="share-error" role="alert"></p>
+      <button class="quiet photo-invite" id="photo-invite" type="button">${icon('share')}邀请朋友来玩</button>
+    </div>`)
+  photoObjectUrl = URL.createObjectURL(file)
+  $('.photo-image').src = photoObjectUrl
+  $('#download').href = photoObjectUrl
+  $('#download').download = file.name
+  $('#retake').addEventListener('click', () => renderCamera(letter, selected))
+  $('#photo-invite').addEventListener('click', showActivityInvite)
+  const share = $('#file-share')
+  try { share.hidden = !navigator.canShare?.({ files: [file] }) } catch { return }
+  share.addEventListener('click', async () => {
+    try { await navigator.share({ files: [file] }) }
+    catch (error) {
+      if (error.name !== 'AbortError' && share.isConnected) $('#share-error').textContent = '请用保存照片或长按原图下载。'
+    }
+  })
+}
+
+function renderManage(letter, access) {
+  const current = sequence
+  const path = `/api/letters/${access.id}`
+  const token = access.token
+  let revision = letter.revision
+  let needsReload = false
+  view('manage', `${heading('管理这封信', '寄信人')}
+    <div class="manage-grid">
+      <section class="manage-edit" aria-label="编辑来信">
+        <form class="letter compose-paper" id="edit" novalidate>
+          ${fields()}
+          <div class="actions"><button class="button primary" id="save-edit" type="submit">保存修改</button></div>
+          <p class="error" id="manage-error" role="alert"></p>
+          <p class="notice" id="saved" role="status"></p>
+        </form>
+        <div class="box" id="conflict" hidden>
+          <h2>另一个设备已保存修改</h2>
+          <p class="hint">保留此页上的草稿，加载对方已保存的内容后，再决定是否提交。</p>
+          <button class="button secondary" id="latest" type="button">保留草稿并加载最新版本</button>
+          <div id="comparison"></div>
+        </div>
+      </section>
+      <aside class="manage-tools">
+        <section class="box">
+          <h2>信件链接</h2>
+          <p class="meta" id="sent-date"></p>
+          <div class="actions">
+            <button id="copy-read" class="button secondary" type="button">${icon('copy')}复制收信链接</button>
+            <button id="qr" class="button secondary" type="button">收信二维码</button>
+            <button id="copy-manage" class="quiet" type="button">复制管理链接</button>
+          </div>
+          <label class="check"><input type="checkbox" id="remember">在此设备记住</label>
+          <p class="hint">管理链接的持有者可以修改和撤回。</p>
+          <p class="notice" id="link-feedback" role="status"></p>
+        </section>
+        <details class="disclosure">
+          <summary>撤回选项</summary>
+          <p class="hint">撤回后，收信链接会失效。</p>
+          <button class="button danger" id="revoke" type="button">撤回来信</button>
+        </details>
+      </aside>
+    </div>`)
+  const form = $('#edit')
+  const save = $('#save-edit')
+  const revoke = $('#revoke')
+  const latest = $('#latest')
+  const conflict = $('#conflict')
+  const comparison = $('#comparison')
+  const errorBox = $('#manage-error')
+  const status = $('#saved')
+  const manageLink = location.pathname + location.hash
+  setupFields(form, letter)
+  remember($('#remember'), manageLink)
+  $('#sent-date').textContent = [formatLetterNumber(letter.number), `寄于 ${letter.sentDay}`, `${letter.expiresDay} 到期`].filter(Boolean).join(' · ')
+  $('#copy-read').addEventListener('click', () => copyLink(letter.readLink, '收信链接'))
+  $('#copy-manage').addEventListener('click', () => copyLink(manageLink, '管理链接'))
+  $('#qr').addEventListener('click', () => showQr(letter.readLink))
+
+  function lock(locked) {
+    save.disabled = locked || needsReload
+    revoke.disabled = latest.disabled = locked
+    for (const field of Object.keys(labels)) form.elements[field].readOnly = locked
+  }
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault()
+    if (needsReload || save.disabled) return
+    errorBox.textContent = status.textContent = ''
+    const value = formValue(form)
+    if (!value) return
+    lock(true)
+    save.textContent = '正在保存…'
+    try {
+      const saved = await api(path, { method: 'PATCH', token, input: { ...value, revision } })
+      if (current !== sequence) return
+      revision = saved.revision
+      conflict.hidden = true
+      comparison.replaceChildren()
+      status.textContent = '已保存，原收信链接仍然可以打开。'
+    } catch (error) {
+      if (current !== sequence) return
+      if (error.code === 'edit_conflict') {
+        needsReload = true
+        conflict.hidden = false
+        comparison.replaceChildren()
+        latest.disabled = false
+        latest.focus()
+      } else errorBox.textContent = error.message
+    } finally {
+      lock(false)
+      save.textContent = '保存修改'
+    }
+  })
+
+  latest.addEventListener('click', async () => {
+    lock(true)
+    errorBox.textContent = ''
+    try {
+      const value = await api(`${path}/manage`, { token })
+      if (current !== sequence) return
+      revision = value.revision
+      needsReload = false
+      comparison.innerHTML = `<p class="meta">已保存的版本</p>${letterMarkup()}`
+      fillLetter(value, comparison)
+      status.textContent = '草稿仍在输入框中。请对照已保存的版本，再提交你的修改。'
+    } catch (error) { errorBox.textContent = error.message }
+    finally { lock(false) }
+  })
+
+  revoke.addEventListener('click', () => {
+    openDialog('撤回这封信？', `<p>撤回后，收信链接无法再次打开，服务端将清除正文。对方已保存的照片仍会留在设备上。</p>
+      <button class="button danger" id="confirm-revoke" type="button">确认撤回</button>
+      <p class="error" role="alert"></p>`)
+    const confirm = $('#confirm-revoke', dialogBody)
+    const dialogError = $('.error', dialogBody)
+    dialog.querySelector('form button').focus()
+    confirm.addEventListener('click', async () => {
+      confirm.disabled = true
+      lock(true)
+      try {
+        await api(path, { method: 'DELETE', token })
+        saveLocal(stored().filter(entry => entry.id !== access.id))
+        if (current === sequence) {
+          view('revoked', `${heading('信件已撤回', '寄信人')}
+            <p class="intro">收信链接已失效。</p><a class="button secondary" href="/sent">查看我写过的信</a>`)
+        }
+      } catch (error) {
+        if (current !== sequence) return
+        if (dialog.open && dialogError.isConnected) dialogError.textContent = error.message
+        errorBox.textContent = error.message
+        confirm.disabled = false
+        lock(false)
+      }
+    })
+  })
+}
+
+function renderArchive() {
+  const current = sequence
+  view('archive', `${heading('我写过的信', '本机寄件')}
+    <section class="box archive-list" aria-labelledby="archive-title">
+      <h2 id="archive-title">此设备记住的信</h2>
+      <p class="hint" id="empty" hidden>这里还没有保存的信件。</p>
+      <ul class="list" aria-label="本机寄信列表"></ul>
+    </section>
+    <details class="disclosure archive-recover" id="recover-options">
+      <summary>用管理链接找回一封信</summary>
+      <form id="recover">
+        <div class="field"><label for="management-url">管理链接</label>
+          <input id="management-url" autocomplete="off" spellcheck="false" placeholder="粘贴完整链接" required>
+        </div>
+        <p class="error" id="recover-error" role="alert"></p>
+        <div class="actions"><button class="button primary" type="submit">打开管理链接${icon('next')}</button></div>
+      </form>
+    </details>
+    <div class="actions archive-actions"><a class="button secondary" href="/write">写一封新信${icon('next')}</a></div>`)
+  const form = $('#recover')
+  const field = $('#management-url', form)
+  const error = $('#recover-error', form)
+  field.setAttribute('aria-describedby', 'recover-error')
+  field.addEventListener('input', () => {
+    field.removeAttribute('aria-invalid')
+    error.textContent = ''
+  })
+  form.addEventListener('submit', event => {
+    event.preventDefault()
+    let url
+    try { url = new URL(field.value.trim(), location.origin) } catch {}
+    const access = url && identify(url.pathname, url.hash)
+    if (!url || url.origin !== location.origin || access?.kind !== 'm') {
+      error.textContent = '请粘贴本站完整的管理链接。'
+      field.setAttribute('aria-invalid', 'true')
+      field.focus()
+      return
+    }
+    navigate(url.pathname + url.hash)
+  })
+  const entries = stored()
+  $('#empty').hidden = entries.length > 0
+  $('#recover-options').open = entries.length === 0
+  for (const { id, token } of entries) {
+    const item = document.createElement('li')
+    item.className = 'box'
+    item.innerHTML = `<div><a class="archive-letter">打开管理页</a><p class="meta">正在读取…</p></div>
+      <button class="quiet" type="button">移除本机入口</button>`
+    const link = $('a', item)
+    link.href = `/m/${id}#k=${token}`
+    $('button', item).addEventListener('click', () => {
+      if (saveLocal(stored().filter(entry => entry.id !== id))) {
+        const nextLink = $('a', item.nextElementSibling || item.previousElementSibling || item)
+        item.remove()
+        $('#empty').hidden = !!$('.list li')
+        if (nextLink.isConnected) nextLink.focus()
+        else {
+          $('#recover-options').open = true
+          $('#recover-options summary').focus()
+        }
+        speak('已移除本机入口')
+      } else speak('无法移除本机入口')
+    })
+    $('.list').append(item)
+    api(`/api/letters/${id}/manage`, { token }).then(letter => {
+      if (current !== sequence || !item.isConnected) return
+      link.textContent = `给 ${letter.to} 的信`
+      $('.meta', item).textContent = [formatLetterNumber(letter.number), letter.sentDay, `${letter.expiresDay} 到期`].filter(Boolean).join(' · ')
+    }).catch(error => {
+      if (item.isConnected) $('.meta', item).textContent = error.status === 404 ? unavailable : '读取失败，可尝试打开管理页'
+    })
+  }
+}
+
+function renderUnavailable(message = unavailable, retry = false) {
+  view('unavailable', `${heading(unavailable, '星星来信')}
+    <p class="intro"></p>
+    <div class="actions"><a class="button secondary" href="/">返回首页</a>
+      ${retry ? '<button class="button primary" id="retry" type="button">重新读取</button>' : ''}
+    </div>`)
+  $('.intro', panel).textContent = message === unavailable ? '请核对链接，或请寄信人重新分享。' : message
+  $('#retry')?.addEventListener('click', () => openRoute())
+}
+
+async function openRoute(reply, initial = false) {
+  const current = ++sequence
+  const path = location.pathname.replace(/\/$/, '') || '/'
+  recordNavigation(path)
+  if (path === '/') return renderHome(initial)
+  if (path === '/write') {
+    draft = reply || {}
+    attempt = null
+    draftScene = { ...defaultScene, seed: crypto.getRandomValues(new Uint32Array(1))[0] }
+    return renderWrite()
+  }
+  if (path === '/sent') return renderArchive()
+  const access = identify(path)
+  if (!access) return renderUnavailable()
+  view('loading', `${heading('正在寻找这封信', '星星来信')}<p class="meta" role="status">正在读取…</p>`)
+  try {
+    const value = await api(`/api/letters/${access.id}${access.kind === 'm' ? '/manage' : ''}`, { token: access.token })
+    if (current !== sequence) return
+    if (access.kind === 'm') renderManage(value, access)
+    else renderClosed(value, access)
+  } catch (error) {
+    if (current === sequence) renderUnavailable(error.message, error.status !== 404)
+  }
+}
+
+$('.skip').addEventListener('click', event => {
+  event.preventDefault()
+  focusHeading(false)
+})
+document.addEventListener('click', event => {
+  const link = event.target.closest('a')
+  if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  const url = link.getAttribute('href')
+  if (!['/', '/write', '/sent'].includes(url)) return
+  event.preventDefault()
+  navigate(url)
+})
+dialog.addEventListener('close', releasePoster)
+window.addEventListener('popstate', () => openRoute())
+window.addEventListener('pageshow', event => { if (event.persisted) openRoute() })
+openRoute(undefined, true)

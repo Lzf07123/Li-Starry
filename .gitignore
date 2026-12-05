@@ -1,0 +1,29 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+letter.key
+analytics.token
+
+# SQLite data, journals and local runtime files
+data/
+secrets/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.log
+
+# Node.js tooling and generated output
+node_modules/
+.npm/
+coverage/
+dist/
+
+# Editor and system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
