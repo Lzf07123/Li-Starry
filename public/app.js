@@ -1,4 +1,4 @@
-import { count, formatLetterNumber, labels, limits, normalize, storyPrompt, storyPrompts, validateLetter } from './letter.js'
+import { count, formatLetterNumber, labels, limits, normalize, sendRetryWindow, storyPrompt, storyPrompts, validateLetter } from './letter.js'
 import { defaultScene, makeForestBackdrop, makeStage, stars } from './scene.js'
 import { createActivityPoster, createPhoto, createStoryPhoto, sentences } from './photo.js'
 import { receiptQr } from './qr.js'
@@ -40,6 +40,8 @@ const accessRoute = /^\/(l|m)\/([A-Za-z0-9_-]{22})$/
 const accessKey = /^[A-Za-z0-9_-]{43}$/
 const storageKey = 'starry-christmas.saved.v1'
 const trafficKey = 'starry-christmas.traffic.v1'
+const draftKey = 'starry-christmas.draft.v1'
+const receiptKey = 'starry-christmas.receipt.v1'
 const unavailable = '这封信暂时无法打开'
 const localPreview = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
 const activityInvite = '今年圣诞，把祝福挂在一颗星上。写一封星星来信，等朋友亲手点亮，再留一张专属拍立得。'
@@ -56,6 +58,8 @@ let posterObjectUrl
 let draft
 let attempt
 let draftScene
+let draftSource
+let storedDraft
 let lastTrafficPath
 
 function randomHex(length) {
@@ -455,6 +459,124 @@ function formValue(form) {
   return Object.keys(errors).length ? null : value
 }
 
+function readDraft() {
+  storedDraft = null
+  try {
+    storedDraft = localStorage.getItem(draftKey)
+    const saved = JSON.parse(storedDraft)
+    if (!saved || !Number.isInteger(saved.scene?.seed) || saved.scene.seed < 0 || saved.scene.seed > 0xffffffff ||
+        ![1, 2].includes(saved.scene.version) || !['star', 'note', 'preview'].includes(saved.step) ||
+        !saved.draft || Object.keys(labels).some(name => typeof (saved.draft[name] ?? '') !== 'string')) return null
+    const { star, prompt } = saved.draft
+    if (star != null && (!Number.isInteger(star) || !stars[star])) return null
+    if (star == null && saved.step !== 'star') return null
+    if (prompt && !storyPrompt(prompt)) return null
+    if (saved.step === 'preview' && Object.keys(validateLetter(saved.draft, false).errors).length) return null
+    if (saved.attempt && (!/^[a-f0-9]{48}$/.test(saved.attempt.key) ||
+        typeof saved.attempt.payload !== 'string' ||
+        (saved.attempt.started !== null && !Number.isSafeInteger(saved.attempt.started)))) saved.attempt = null
+    return saved
+  } catch {
+    return null
+  }
+}
+
+function persistDraft(step) {
+  const status = $('#draft-status')
+  try {
+    if (localStorage.getItem(draftKey) !== storedDraft) {
+      status.textContent = '另一页面已更新草稿。请打开写信页查看最新草稿。'
+      return false
+    }
+    const next = JSON.stringify({ draft, scene: draftScene, source: draftSource, step, attempt })
+    localStorage.setItem(draftKey, next)
+    storedDraft = next
+    if (status.textContent !== '草稿已保存在此浏览器。') status.textContent = '草稿已保存在此浏览器。'
+  } catch {
+    status.textContent = '浏览器无法保存草稿，请保留此页面。'
+  }
+  return true
+}
+
+function clearDraft() {
+  if (storedDraft === null) return true
+  try {
+    if (localStorage.getItem(draftKey) !== storedDraft) return false
+    localStorage.removeItem(draftKey)
+    storedDraft = null
+    return true
+  } catch {
+    return false
+  }
+}
+
+function confirmDiscard(next, pending = Number.isSafeInteger(attempt?.started)) {
+  openDialog('清除这份草稿？', `<p>${pending
+    ? '上次寄信的结果尚未确认。清除草稿后，将无法继续找回那次生成的链接。'
+    : '草稿中的文字和选星会一并清除。'}</p>
+    <div class="actions"><button class="button secondary" id="discard-draft" type="button">清除草稿</button></div>
+    <p class="error" role="alert"></p>`)
+  $('#discard-draft', dialogBody).addEventListener('click', () => {
+    if (clearDraft()) next()
+    else $('.error', dialogBody).textContent = '无法清除草稿。请重新打开写信页后再试。'
+  })
+}
+
+function draftActions() {
+  return `<p class="hint" id="draft-status" role="status">编辑内容会保存在此浏览器。</p>
+    <button class="quiet" id="clear-draft" type="button">清除草稿</button>`
+}
+
+function setupDraftActions() {
+  $('#clear-draft').addEventListener('click', () => confirmDiscard(() => openRoute()))
+}
+
+function startDraft(reply, prompt) {
+  draft = { ...reply, prompt: prompt?.id }
+  draftSource = prompt?.id
+  attempt = null
+  draftScene = { ...defaultScene, seed: crypto.getRandomValues(new Uint32Array(1))[0] }
+  renderWrite()
+}
+
+function resumeDraft(saved) {
+  draft = saved.draft
+  draftSource = saved.source
+  draftScene = saved.scene
+  attempt = saved.attempt
+  if (saved.step === 'preview') renderPreview()
+  else if (saved.step === 'note') renderNote()
+  else renderWrite()
+}
+
+function receiptId(result) {
+  const manage = /^\/m\/([A-Za-z0-9_-]{22})#k=[A-Za-z0-9_-]{43}$/.exec(result?.manageLink)
+  const read = /^\/l\/([A-Za-z0-9_-]{22})#k=[A-Za-z0-9_-]{43}$/.exec(result?.readLink)
+  return manage && read?.[1] === manage[1] ? manage[1] : null
+}
+
+function saveReceipt(result, prompt) {
+  try {
+    const id = receiptId(result)
+    if (!id) return
+    sessionStorage.setItem(receiptKey, JSON.stringify({ result, prompt }))
+    history.replaceState({ receipt: id }, '')
+  } catch {
+    // Links remain available on the delivery screen if session storage is unavailable.
+  }
+}
+
+function readReceipt() {
+  try {
+    const id = history.state?.receipt
+    if (!id) return null
+    const saved = JSON.parse(sessionStorage.getItem(receiptKey))
+    return receiptId(saved?.result) === id ? saved : null
+  } catch {
+    return null
+  }
+}
+
 function letterMarkup() {
   return `<article class="letter" aria-label="信笺">
     <div class="postmark" aria-hidden="true">${icon('star')}</div>
@@ -495,7 +617,9 @@ function renderWrite() {
       ${options}
       <p class="error" id="star-error" role="alert"></p>
       <div class="actions"><button class="button primary" type="submit">开始写信${icon('next')}</button></div>
+      ${draftActions()}
     </form>`, true)
+  setupDraftActions()
   const form = $('#choose-star')
   const radios = Array.from(form.elements.star)
   const error = $('#star-error')
@@ -511,6 +635,7 @@ function renderWrite() {
     radios.forEach(input => input.removeAttribute('aria-invalid'))
     stage.choose(id)
     bar.firstElementChild.textContent = `已选 ${stars[id].name}`
+    persistDraft('star')
   }
   bar.firstElementChild.textContent = draft.star == null ? '树上有 12 个星位' : `已选 ${stars[draft.star].name}`
   form.addEventListener('change', event => selectStar(Number(event.target.value)))
@@ -523,6 +648,7 @@ function renderWrite() {
       return
     }
     renderNote()
+    persistDraft('note')
   })
 }
 
@@ -552,7 +678,9 @@ function renderNote() {
         <button class="paper-link" id="back-to-star" type="button">${icon('back')}返回选星</button>
         <button class="button primary" type="submit">预览来信${icon('next')}</button>
       </div>
+      ${draftActions()}
     </form>`)
+  setupDraftActions()
   const form = $('#compose')
   setupFields(form, draft)
   form.elements.prompt.value = draft.prompt || ''
@@ -569,14 +697,24 @@ function renderNote() {
     updatePrompts()
   }
   updateExample()
-  $('.story-prompts', form).addEventListener('change', updateExample)
+  function saveFields() {
+    Object.assign(draft, Object.fromEntries(new FormData(form)))
+    persistDraft('note')
+  }
+  $('.story-prompts', form).addEventListener('change', () => {
+    updateExample()
+    saveFields()
+  })
+  form.addEventListener('input', event => {
+    if (Object.hasOwn(labels, event.target.name)) saveFields()
+  })
   message.addEventListener('input', updatePrompts)
   for (const choice of prompts.querySelectorAll('button')) {
     choice.addEventListener('click', () => {
       if (message.value.trim()) return
       message.value = `${choice.textContent}\n`
       prompts.open = false
-      message.dispatchEvent(new Event('input'))
+      message.dispatchEvent(new Event('input', { bubbles: true }))
       message.focus()
       message.setSelectionRange(message.value.length, message.value.length)
     })
@@ -584,6 +722,7 @@ function renderNote() {
   $('#back-to-star').addEventListener('click', () => {
     Object.assign(draft, Object.fromEntries(new FormData(form)))
     renderWrite()
+    persistDraft('star')
   })
   form.addEventListener('submit', event => {
     event.preventDefault()
@@ -591,6 +730,7 @@ function renderNote() {
     if (!result) return
     Object.assign(draft, result, { prompt: form.elements.prompt.value })
     renderPreview()
+    persistDraft('preview')
   })
 }
 
@@ -606,35 +746,68 @@ function renderPreview() {
         <button class="quiet" id="back" type="button">${icon('back')}返回修改</button>
         <button class="button primary" id="send" type="button">生成收信链接${icon('next')}</button>
       </div>
+      ${draftActions()}
     </div>`, true)
+  setupDraftActions()
   fillLetter(draft)
   bar.firstElementChild.textContent = `信件挂在 ${stars[draft.star].name}`
   stage.show({ ...draftScene, star: draft.star })
-  $('#back').addEventListener('click', renderNote)
+  $('#back').addEventListener('click', () => {
+    renderNote()
+    persistDraft('note')
+  })
   const send = $('#send')
   const back = $('#back')
+  const discard = $('#clear-draft')
+  const sendError = $('#send-error')
+  const input = { to: draft.to, from: draft.from, message: draft.message, star: draft.star,
+    prompt: draft.prompt || undefined, seed: draftScene.seed, sceneVersion: draftScene.version }
+  const payload = JSON.stringify(input)
+  const newAttempt = () => ({ payload, key: randomHex(24), started: null })
+  if (attempt?.payload !== payload) attempt = newAttempt()
+  const expired = () => attempt.started !== null && Date.now() - attempt.started >= sendRetryWindow
+  let shownExpiry = false
+  function showExpiry() {
+    shownExpiry = true
+    sendError.textContent = '上次寄信已超过恢复时间，再次生成链接可能寄出一封新信。'
+    send.textContent = '重新生成链接'
+  }
+  if (expired()) showExpiry()
+  else if (attempt.started !== null) send.textContent = '继续生成链接'
   send.addEventListener('click', async () => {
+    if (expired() && !shownExpiry) {
+      showExpiry()
+      return
+    }
     const current = sequence
-    const input = { ...draft, prompt: draft.prompt || undefined, seed: draftScene.seed, sceneVersion: draftScene.version }
-    const payload = JSON.stringify(input)
-    if (attempt?.payload !== payload) attempt = { payload, key: randomHex(24) }
-    send.disabled = back.disabled = true
+    if (expired()) attempt = newAttempt()
+    attempt.started ??= Date.now()
+    if (!persistDraft('preview')) return
+    send.disabled = back.disabled = discard.disabled = true
     send.textContent = '正在生成链接…'
-    $('#send-error').textContent = ''
+    sendError.textContent = ''
     try {
       const result = await api('/api/letters', { method: 'POST', key: attempt.key, input })
-      if (current === sequence) renderDelivered(result)
+      if (current === sequence) {
+        saveReceipt(result, input.prompt)
+        clearDraft()
+        renderDelivered(result, input.prompt)
+      }
     } catch (error) {
       if (current !== sequence) return
-      if (error.code === 'retry_conflict' || error.code === 'unavailable') attempt = null
-      $('#send-error').textContent = error.message
-      send.disabled = back.disabled = false
+      if (error.code === 'retry_conflict' || error.code === 'unavailable') {
+        attempt = newAttempt()
+        persistDraft('preview')
+      }
+      shownExpiry = false
+      sendError.textContent = error.message
+      send.disabled = back.disabled = discard.disabled = false
       send.textContent = '重试生成链接'
     }
   })
 }
 
-function renderDelivered(result) {
+function renderDelivered(result, prompt) {
   view('delivered', `<header class="page-heading outcome">
       <span class="outcome-seal" aria-hidden="true">${icon('check')}</span>
       <h1>收信链接已生成</h1>
@@ -667,7 +840,7 @@ function renderDelivered(result) {
   $('#expiry').textContent = `这封信将保留至 ${result.expiresDay}（北京时间）。`
   $('#copy-read').addEventListener('click', () => copyLink(result.readLink, '收信链接'))
   const url = absolute(result.readLink)
-  const invitationText = draft.prompt
+  const invitationText = prompt
     ? '有件小事，我一直记得。我把它写进了一颗星里，等你来拆。'
     : letterInvite
   const invitation = `${invitationText}\n${url}`
@@ -1144,10 +1317,24 @@ async function openRoute(reply, initial = false) {
   if (path === '/') return renderHome(initial)
   if (path === '/write') {
     const prompt = storyPrompt(new URLSearchParams(location.search).get('prompt'))
-    draft = { ...reply, prompt: prompt?.id }
-    attempt = null
-    draftScene = { ...defaultScene, seed: crypto.getRandomValues(new Uint32Array(1))[0] }
-    return renderWrite()
+    const receipt = readReceipt()
+    if (receipt) return renderDelivered(receipt.result, receipt.prompt)
+    const saved = readDraft()
+    if (!saved) return startDraft(reply, prompt)
+    if (!reply && (!prompt || prompt.id === saved.source)) return resumeDraft(saved)
+    view('write', `${heading('此浏览器有一份草稿', '写信', '你可以继续之前的草稿，或清除草稿后开始这封新信。')}
+      <div class="actions">
+        <button class="button primary" id="resume-draft" type="button">继续草稿</button>
+        <button class="button secondary" id="new-draft" type="button">开始新信</button>
+      </div>`)
+    $('#resume-draft').addEventListener('click', () => {
+      const source = storyPrompt(saved.source)
+      history.replaceState(null, '', source ? storyWritePath(source) : '/write')
+      resumeDraft(saved)
+    })
+    $('#new-draft').addEventListener('click', () => confirmDiscard(() => startDraft(reply, prompt),
+      Number.isSafeInteger(saved.attempt?.started)))
+    return
   }
   if (path === '/sent') return renderArchive()
   const access = identify(path)

@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { extname } from 'node:path'
-import { openLetters } from './store.js'
+import { letterDatabaseFile, letterKeyFile, openLetters } from './store.js'
 import { validateLetter } from './public/letter.js'
 
 process.umask(0o077)
@@ -12,8 +12,7 @@ if (!['http:', 'https:'].includes(publicOrigin.protocol) || publicOrigin.usernam
   throw new Error('PUBLIC_ORIGIN 必须是 HTTP 或 HTTPS 站点地址')
 }
 
-const keyFile = process.env.LETTER_KEY_FILE || 'secrets/letter.key'
-const db = openLetters(process.env.LETTER_DB || 'data/letters.sqlite', keyFile)
+const db = openLetters(letterDatabaseFile, letterKeyFile)
 const root = new URL('./public/', import.meta.url)
 const index = (await readFile(new URL('index.html', root), 'utf8')).replaceAll('__SOCIAL_ORIGIN__',
   publicOrigin.origin.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;'))

@@ -2,14 +2,17 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { sendRetryWindow } from './public/letter.js'
 
 const DAY = 86_400_000
-const RETRY_WINDOW = 15 * 60_000
 const TRAFFIC_RETENTION = 90
 const visitorPattern = /^([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/
 const digest = text => createHash('sha256').update(text).digest()
 const token = bytes => randomBytes(bytes).toString('base64url')
 const matches = (saved, supplied) => !!supplied && timingSafeEqual(saved, digest(supplied))
+
+export const letterDatabaseFile = process.env.LETTER_DB || 'data/letters.sqlite'
+export const letterKeyFile = process.env.LETTER_KEY_FILE || 'secrets/letter.key'
 
 function loadKey(file, databaseFile) {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
@@ -219,7 +222,7 @@ export function openLetters(databaseFile, keyFile) {
           input.sceneVersion ?? 1, input.seed ?? randomBytes(4).readUInt32BE(), input.star,
           digest(read), digest(manage), seal(read, `read:${id}`), input.prompt ?? null)
         const number = assignNumber.run(id).lastInsertRowid
-        insertRetry.run(requestHash, id, now + RETRY_WINDOW, seal({ fingerprint, result }, context))
+        insertRetry.run(requestHash, id, now + sendRetryWindow, seal({ fingerprint, result }, context))
         return { result: { ...result, number }, created: true }
       })
     },

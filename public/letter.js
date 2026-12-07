@@ -1,4 +1,5 @@
 export const limits = { to: 20, from: 20, message: 500, star: 12 }
+export const sendRetryWindow = 15 * 60_000
 export const labels = { to: '收信昵称', from: '寄信落款', message: '祝福正文' }
 export const count = value => [...value].length
 export const formatLetterNumber = number => Number.isSafeInteger(number) && number > 0 ? `No.${number}` : ''

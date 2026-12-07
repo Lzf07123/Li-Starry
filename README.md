@@ -50,7 +50,19 @@ docker compose up -d
 
 ### 数据备份
 
-SQLite 数据库和信件加密密钥位于 `letter-storage` 卷中的 `letters/data` 和 `letters/secrets`。备份、迁移或恢复时成对保留这两个目录，并对 SQLite 使用一致性备份。数据库包含信件、编号和访问统计，后台口令单独保存在 `.env` 中。
+数据库和信件加密密钥位于 `letter-storage` 卷。服务运行时可导出一致性快照，归档包含信件、编号、统计及原密钥。以下命令在源宿主机执行，把归档写到项目目录之外，并为新文件限制权限。
+
+```bash
+(umask 077 && set -C && docker compose exec -T app node storage.js backup > ../starry-letters.tar)
+```
+
+迁移时，在入口暂停向源站转发新请求，保持源容器运行并取最后一次备份。将归档复制到目标宿主机，在目标项目目录首次启动应用前，使用本机已有镜像恢复到空卷。
+
+```bash
+docker compose run --rm --no-deps --pull never -T app node storage.js restore < ../starry-letters.tar
+```
+
+归档含私人信件和密钥，请限制访问。目标站点沿用原公开地址时，之前发出的链接仍按原有效期访问。`PUBLIC_ORIGIN` 与后台口令由目标站点的 `.env` 单独配置。
 
 ## 测试
 
